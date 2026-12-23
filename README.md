@@ -93,7 +93,7 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 
 | File | Contents |
 | --- | --- |
-| `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and drops WebVTT's own tags; the WebVTT encoder escapes `<` and `>` in text and leaves out the empty lines that would end a cue |
+| `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and drops WebVTT's own tags; it and the SAMI one drop comments and tags like `<o:p>`; the WebVTT encoder escapes `<` and `>` in text and leaves out the empty lines that would end a cue |
 
 **Upstream backports (0101 and up).** Fixes from FFmpeg's `release/8.1` branch that are not in a release yet, each a `git format-patch` of the upstream commit named in its first line. They are dropped when the FFmpeg version that contains them is pinned.
 
