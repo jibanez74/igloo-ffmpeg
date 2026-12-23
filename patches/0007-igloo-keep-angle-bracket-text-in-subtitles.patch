@@ -3,7 +3,7 @@ FFmpeg code under the LGPL, like the files it patches.
 
 - The SubRip decoder took any <word> for a tag and dropped it: "I <3 you > all"
   and "x <y> z" lost text. A start tag is text now when what follows its name is
-  no attribute with a value (after a name that starts with a digit it never is),
+  no attribute with a value (only a name that starts with a letter has any),
   no "/" ends it, no end tag follows within 1024 bytes, and it is neither <i>,
   <b>, <u>, <s>, <font> or <br> nor an HTML element whose end tag files leave
   out, as <p> or <li>. <b>, <i>, <u> and <s> with a blank before them or words
@@ -221,7 +221,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +        return 0;
 +    if (param) {
 +        param += strspn(param, BLANKS);
-+        if (!strcmp(param, "/") || (!av_isdigit(*name) && has_attribute(param)))
++        if (!strcmp(param, "/") || (is_letter(*name) && has_attribute(param)))
 +            return 0;
 +    }
 +
@@ -243,13 +243,13 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
  {
      char *param, buffer[128];
      int len, tag_close, sptr = 0, line_start = 1, an = 0, end = 0;
-@@ -158,6 +353,21 @@
+@@ -158,6 +353,23 @@
       */
      struct font_tag stack[16];
  
-+    // where the last end tag is of those of one letter that can have a class
-+    static const char class_tags[] = "biucv";
-+    const char *last_end[] = { in, in, in, in, in };
++    // where the last end tag is of those that can have a class: one letter or <lang>
++    static const char class_tags[] = "biucvl";
++    const char *last_end[] = { in, in, in, in, in, in };
 +
 +    const char *const cue = in, *last_comment = in;
 +    for (const char *tag = in; (tag = strstr(tag, "-->")); tag += 3)
@@ -258,14 +258,16 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +    const char *limit = in + strlen(in);
 +    for (const char *tag = in; subrip && (tag = next_end_tag(tag, limit, last_comment));) {
 +        const char *name = *tag ? strchr(class_tags, av_tolower(*tag)) : NULL;
-+        if (name && scantag(tag, buffer, &len) && is_class_list(buffer + 1))
++        if (name && scantag(tag, buffer, &len) &&
++            (*name != 'l' || !av_strncasecmp(buffer, "lang", 4)) &&
++            is_class_list(buffer + (*name == 'l' ? 4 : 1)))
 +            last_end[name - class_tags] = tag;
 +    }
 +
      memset(&stack[0], 0, sizeof(stack[0]));
  
      for (; !end && *in; in++) {
-@@ -180,7 +390,13 @@
+@@ -180,7 +392,13 @@
          case '{':
              handle_open_brace(dst, &in, &an, &closing_brace_missing);
              break;
@@ -280,7 +282,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
              /*
               * "<<" are likely latin guillemets in ASCII or some kind of random
               * style effect; see sub/badsyntax.srt in the FATE samples
-@@ -188,13 +404,13 @@
+@@ -188,13 +406,13 @@
               */
  
              likely_a_tag = 1;
@@ -296,16 +298,14 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
              if (tag_close)
                  likely_a_tag = 1;
  
-@@ -204,13 +420,33 @@
+@@ -204,13 +422,31 @@
  
              if (scantag(in+tag_close+1, buffer, &len) && len > 0) {
                  const int skip = len + tag_close;
 +                const int can_be_text = subrip && !tag_close;
                  const char *tagname = buffer;
 +                const char *letter = buffer[0] ? strchr(class_tags, buffer[0]) : NULL;
-+                const int closed = tag_close || (letter && last_end[letter - class_tags] > in) ||
-+                                   (subrip && av_strstart(buffer, "lang", NULL) &&
-+                                    has_end_tag("lang", in + len, last_comment));
++                const int closed = tag_close || (letter && last_end[letter - class_tags] > in);
 +                const int after_word = in > cue && (is_letter(in[-1]) || av_isdigit(in[-1]));
 +
 +                // HTML made by Word has <?xml:namespace ...> and <![if ...]>

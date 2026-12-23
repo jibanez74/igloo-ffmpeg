@@ -65,6 +65,7 @@ check srt '< i >a< /i > <b>b< /B> < i>c</ i> x < /usr >' '<i>a</i> <b>b</b> <i>c
 check srt 'use x<v.min, x>0, <lang.en>, <y> </ y> and <field value=>' 'use x&lt;v.min, x&gt;0, &lt;lang.en&gt;, &lt;y&gt; &lt;/ y&gt; and &lt;field value=&gt;'
 check srt 'en<lang.x ja>a</lang> <lang.y>b</lang> x<v.red >0 <lang.red> < /i and y > z' 'ena b x&lt;v.red &gt;0 &lt;lang.red&gt; &lt; /i and y &gt; z'
 check srt '<v.loud Bob>a</v> <v.min Ann>b <lang.x en>c' 'a b c'
+check srt $'a <\nb = c > d' $'a &lt;\nb = c &gt; d'
 check srt '<when x = 5>a < i>b</i>' 'a <i>b</i>'
 check srt $'<font\ncolor="red">a</font> <i\nclass="x">b</i>' 'a <i>b</i>'
 check srt '<table><colgroup><col><tr><td>a <td>b</table>' 'a b'
@@ -75,6 +76,7 @@ check srt $'<i\tclass="x">a</i>\n<!-- <b> -->\nb<o:p></o:p>' $'<i>a</i>\nb'
 check srt '<c.yellow>a</c> <v Bob>b <00:00:01.500>c<01:01.500> d' 'a b c d'
 check srt $'<c >a</c > <b.loud>b</b> <lang en>c</lang> <v\tBob>d' 'a <b>b</b> c d'
 check srt '<c.yellow.bg_blue>a <b.lime>b</b.lime> <c.hot>c</c.hot>' 'a <b>b</b> c'
+check srt "en<lang ja>$(printf 'x%.0s' {1..1100})</LANG>" "en$(printf 'x%.0s' {1..1100})"
 check srt "<b.loud>$(printf 'x%.0s' {1..1100})</b>" "<b>$(printf 'x%.0s' {1..1100})</b>"
 check srt '<ruby>a<rt.small>b</rt></ruby> <v.loud Bob>c' 'ab c'
 check srt 'a<v Bob>b</v> -<v Ann>c' 'ab -c'
