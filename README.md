@@ -93,7 +93,7 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 
 | File | Contents |
 | --- | --- |
-| `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and drops WebVTT's own tags; it and the SAMI one drop comments and tags like `<o:p>`; a line of spaces no longer ends a SubRip cue; the WebVTT encoder escapes `<` and `>` in text and leaves out the empty lines that would end a cue; the SubRip encoder writes a hard space as U+00A0; a cue of several hundred kilobytes converts in a fraction of a second |
+| `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and drops WebVTT's own tags; it and the SAMI one drop comments and tags like `<o:p>`; a line of spaces no longer ends a SubRip cue; the WebVTT encoder escapes `<` and `>` in text and leaves out the empty lines that would end a cue; the SubRip encoder writes a hard space as U+00A0; several hundred kilobytes of plain text in one cue convert in a fraction of a second |
 
 **Upstream backports (0101 and up).** Fixes from FFmpeg's `release/8.1` branch that are not in a release yet, each a `git format-patch` of the upstream commit named in its first line. They are dropped when the FFmpeg version that contains them is pinned.
 
@@ -120,7 +120,7 @@ python3 -I verify/ffprobe-parity.py <reference ffprobe> out/linux_amd64/ffprobe 
 
 - `required-features.txt` lists every component Igloo's production code and `make test-server` use. `check-features.py` fails when one is missing on the given platform (the host's by default), and with a reference build it also prints the full component diff.
 - `ffprobe-parity.py` runs Igloo's exact metadata probes with both binaries and diffs only the fields Igloo reads. Without a media library at hand, `make-fixtures.sh <ffmpeg> <dir>` writes synthetic files that cover what those probes read; the macOS workflow job compares against the previous macOS payload with them.
-- `check-subtitle-text.sh <ffmpeg>` converts short SubRip, WebVTT, ASS and SAMI subtitles to WebVTT, and fails when text in angle brackets does not stay text, markup does not stay markup, a cue loses a line or a hard space, or a very long cue takes seconds (patch 0007). It also takes WebVTT to SubRip and back.
+- `check-subtitle-text.sh <ffmpeg>` converts short SubRip, WebVTT, ASS and SAMI subtitles to WebVTT, and fails when text in angle brackets does not stay text, markup does not stay markup, a cue loses a line or a hard space, or a very long cue of plain text takes seconds (patch 0007). It also takes WebVTT to SubRip and back.
 - `check-linkage.sh` fails when a Linux binary links anything outside glibc or needs a glibc newer than 2.28. `check-linkage-macos.sh` fails when a macOS binary is not arm64-only, links anything outside the system's libraries and frameworks, needs a macOS newer than 12.0, or has an invalid signature.
 - `nvidia-parity.sh` runs on a host with an NVIDIA GPU. It runs Igloo's NVENC and CUDA capability probes, then times its SDR (`scale_cuda`) and HDR (`tonemap_cuda`) session chains with both builds and samples each one's picture. It stops if NVENC does not open, and it skips the benchmarks while NVENC is in use.
 

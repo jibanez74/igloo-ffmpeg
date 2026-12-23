@@ -24,7 +24,7 @@ FFmpeg code under the LGPL, like the files it patches.
   an end tag follows or the classes are WebVTT's own colors. A voice or language
   tag is text without an end tag when it comes right after a letter or digit, as
   in "x<v for low, x>v", when it names no speaker or language, as <lang.en>, or
-  when an operator follows it, as in "if (a <v && b > c)".
+  when an operator and a blank follow it, as in "if (a <v && b > c)".
 - A line of only spaces ended a SubRip cue, and one of tabs was kept as an empty
   line. Both are left out now, and the lines after them are kept.
 - The WebVTT encoder wrote "<" and ">" of the text unescaped, so a player read
@@ -35,8 +35,9 @@ FFmpeg code under the LGPL, like the files it patches.
   lost, as after a line that held nothing but a tag. They are left out.
 - The SubRip encoder wrote ASS's hard space, which the WebVTT decoder makes of
   &nbsp;, as the text "\h". It writes the character U+00A0 now.
-- The time to split a cue's text grew with the square of its length, since
+- The time to split a cue's plain text grew with the square of its length, since
   sscanf() measures the rest of the text at every character: 500 KB took seconds.
+  It still does so once for every tag or override code.
 
 Index: FFmpeg/libavcodec/ass_split.c
 ===================================================================
@@ -154,7 +155,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +            // no name starts with an operator, as in "if (a <v && b > c)"
 +            const int op = strspn(annotation, "&|=+*/");
 +            return closed || (*annotation && !after_word &&
-+                              !(op && strchr(BLANKS, annotation[op])));
++                              !(op && annotation[op] && strchr(BLANKS, annotation[op])));
 +        }
 +        if (*after == '.')
 +            return closed || names[i][1] || is_color_list(after);

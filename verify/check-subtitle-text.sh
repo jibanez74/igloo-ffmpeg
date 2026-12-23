@@ -70,7 +70,7 @@ check srt 'use x<v.min, x>0, <lang.en>, <y> </ y> and <field value=>' 'use x&lt;
 check srt 'en<lang.x ja>a</lang> <lang.y>b</lang> x<v.red >0 <lang.red> < /i and y > z' 'ena b x&lt;v.red &gt;0 &lt;lang.red&gt; &lt; /i and y &gt; z'
 check srt '<v.loud Bob>a</v> <v.min Ann>b <lang.x en>c' 'a b c'
 check srt $'a <\nb = c > d' $'a &lt;\nb = c &gt; d'
-check srt $'if (a <v && b > d) <v | x>\n<v &Co>c' $'if (a &lt;v && b &gt; d) &lt;v | x&gt;\nc'
+check srt $'if (a <v && b > d) <v | x>\n<v &Co>c <v &&>d' $'if (a &lt;v && b &gt; d) &lt;v | x&gt;\nc d'
 check srt $'a\n< i>b < b> c' $'a\n<i>b &lt; b&gt; c</i>'
 check srt $'< b > c\n<< i>>' $'&lt; b &gt; c\n&lt;&lt; i&gt;&gt;'
 check srt '<when x = 5>a < i>b</i>' 'a <i>b</i>'
