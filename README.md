@@ -89,11 +89,11 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 | `0005-igloo-fix-tonemap-cuda-error-handling.patch` | A failed kernel launch or buffer allocation fails the graph instead of sending an empty frame to the encoder; recompiles no longer leak the Dolby Vision buffers and LUT or drop the dither texture; a Dolby Vision peak of 0 falls back to the default |
 | `0006-igloo-fix-cuda-frame-texture-double-destroy.patch` | A failed texture setup no longer destroys the textures it created twice |
 
-**Subtitle text (0007).** Igloo serves text subtitles to browsers as WebVTT. Upstream FFmpeg drops words in angle brackets on that way, such as `<y>` in `x <y> z`, and writes the rest of them as markup.
+**Subtitle text (0007).** Igloo serves text subtitles to browsers as WebVTT. Upstream FFmpeg drops words in angle brackets on the way, such as `<y>` in `x <y> z`, and writes the ones it keeps as markup.
 
 | File | Contents |
 | --- | --- |
-| `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and passes WebVTT's own tags on; the WebVTT encoder escapes `<` and `>` in text |
+| `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and drops WebVTT's own tags, which browsers show nothing of; the WebVTT encoder escapes `<` and `>` in text |
 
 **Upstream backports (0101 and up).** Fixes from FFmpeg's `release/8.1` branch that are not in a release yet, each a `git format-patch` of the upstream commit named in its first line. They are dropped when the FFmpeg version that contains them is pinned.
 
@@ -120,7 +120,7 @@ python3 -I verify/ffprobe-parity.py <reference ffprobe> out/linux_amd64/ffprobe 
 
 - `required-features.txt` lists every component Igloo's production code and `make test-server` use. `check-features.py` fails when one is missing on the given platform (the host's by default), and with a reference build it also prints the full component diff.
 - `ffprobe-parity.py` runs Igloo's exact metadata probes with both binaries and diffs only the fields Igloo reads. Without a media library at hand, `make-fixtures.sh <ffmpeg> <dir>` writes synthetic files that cover what those probes read; the macOS workflow job compares against the previous macOS payload with them.
-- `check-subtitle-text.sh <ffmpeg>` converts short SubRip, WebVTT and ASS subtitles to WebVTT, and fails when text in angle brackets does not stay text or markup does not stay markup (patch 0007).
+- `check-subtitle-text.sh <ffmpeg>` converts short SubRip, WebVTT, ASS and SAMI subtitles to WebVTT, and fails when text in angle brackets does not stay text or markup does not stay markup (patch 0007).
 - `check-linkage.sh` fails when a Linux binary links anything outside glibc or needs a glibc newer than 2.28. `check-linkage-macos.sh` fails when a macOS binary is not arm64-only, links anything outside the system's libraries and frameworks, needs a macOS newer than 12.0, or has an invalid signature.
 - `nvidia-parity.sh` runs on a host with an NVIDIA GPU. It runs Igloo's NVENC and CUDA capability probes, then times its SDR (`scale_cuda`) and HDR (`tonemap_cuda`) session chains with both builds and samples each one's picture. It stops if NVENC does not open, and it skips the benchmarks while NVENC is in use.
 

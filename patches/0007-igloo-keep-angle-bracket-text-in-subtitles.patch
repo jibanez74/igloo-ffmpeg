@@ -2,52 +2,24 @@ Igloo's fix for text in angle brackets that subtitles lose on the way to WebVTT.
 FFmpeg code under the LGPL, like the files it patches.
 
 - The SubRip decoder took any <word> for a tag and dropped it: "I <3 you > all"
-  and "x <y> z" lost text. A start tag that has no attribute and that no end tag
-  follows is text now. SAMI, which is HTML, is read as before.
-- It also dropped WebVTT's own tags, which SubRip files made from WebVTT carry.
-  Class, voice, language, ruby and timestamp tags are passed on in an override
-  code, {\webvtt<...>}, that only the WebVTT encoder reads; a class on <b>, <i>
-  or <u> is left out.
+  and "x <y> z" lost text. A start tag is text now when it has no attribute, no
+  end tag follows within 1024 characters, and it is neither SubRip's own (<i>,
+  <b>, <u>, <s>, <font>, <br>) nor an HTML element such files leave open, as <p>.
+  SAMI, which is HTML, is read as before.
+- WebVTT's own tags, which SubRip files made from WebVTT carry, are all dropped:
+  a class, voice, language, ruby or timestamp tag, and the class of a <b>, <i>
+  or <u>. Before, those with a class and timestamps were passed on as text.
+  Browsers show a cue the same with and without them.
 - The WebVTT encoder wrote "<" and ">" of the text unescaped, so a player read
-  what follows as a tag. They are written as &lt; and &gt;. "&" is not escaped,
-  since SubRip files write character references with it.
+  what follows as a tag. They are written as &lt; and &gt;, whatever format the
+  text comes from. "&" is not escaped, since SubRip files write character
+  references with it.
 
-Index: FFmpeg/libavcodec/ass_split.c
-===================================================================
---- FFmpeg.orig/libavcodec/ass_split.c
-+++ FFmpeg/libavcodec/ass_split.c
-@@ -552,6 +552,10 @@
-                 } else if (sscanf(buf, "\\org(%d,%d)%1[\\}]%n", &x1, &y1, sep, &len) > 2) {
-                     if (callbacks->origin)
-                         callbacks->origin(priv, x1, y1);
-+                } else if (!strncmp(buf, "\\webvtt<", 8)) {
-+                    len = strcspn(buf + 1, "\\}") + 2;
-+                    if (callbacks->webvtt_tag)
-+                        callbacks->webvtt_tag(priv, buf + 7, len - 8);
-                 } else {
-                     len = strcspn(buf+1, "\\}") + 2;  /* skip unknown code */
-                 }
-Index: FFmpeg/libavcodec/ass_split.h
-===================================================================
---- FFmpeg.orig/libavcodec/ass_split.h
-+++ FFmpeg/libavcodec/ass_split.h
-@@ -160,6 +160,11 @@
-     /** @} */
- 
-     /**
-+     * A WebVTT tag that the SubRip decoder passes on as it is. Not part of ASS.
-+     */
-+    void (*webvtt_tag)(void *priv, const char *tag, int len);
-+
-+    /**
-      * @defgroup ass_end    end of Dialogue Event
-      * @{
-      */
 Index: FFmpeg/libavcodec/htmlsubtitles.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/htmlsubtitles.c
 +++ FFmpeg/libavcodec/htmlsubtitles.c
-@@ -122,11 +122,62 @@
+@@ -122,11 +122,68 @@
  }
  
  /*
@@ -58,38 +30,44 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +{
 +    static const char *const names[] = { "c", "v", "lang", "ruby", "rt" };
 +    const char *rest;
-+    char digit[2];
-+    int i;
++    int i, end = 0;
 +
-+    // these would end the override code the tag is passed on in
-+    if (strpbrk(tag, "\\{}\r\n"))
-+        return 0;
-+
-+    if (sscanf(tag, "%*[0-9]:%*1[0-5]%*1[0-9]:%*1[0-5]%*1[0-9].%*1[0-9]%*1[0-9]%1[0-9]", digit) == 1 ||
-+        sscanf(tag, "%*1[0-5]%*1[0-9]:%*1[0-5]%*1[0-9].%*1[0-9]%*1[0-9]%1[0-9]", digit) == 1)
++    sscanf(tag, "%*[0-9]:%*1[0-5]%*1[0-9]:%*1[0-5]%*1[0-9].%*1[0-9]%*1[0-9]%*1[0-9]%n", &end);
++    if (!end)
++        sscanf(tag, "%*1[0-5]%*1[0-9]:%*1[0-5]%*1[0-9].%*1[0-9]%*1[0-9]%*1[0-9]%n", &end);
++    if (end && !tag[end])
 +        return 1;
 +
 +    for (i = 0; i < FF_ARRAY_ELEMS(names); i++) {
-+        if (!av_strstart(tag, names[i], &rest))
-+            continue;
-+        if (!*rest || *rest == '.' ||
-+            (*rest == ' ' && strchr("vl", *tag))) // a speaker or a language
++        if (av_strstart(tag, names[i], &rest) &&
++            (!*rest || *rest == '.' ||
++             (strchr(" \t", *rest) && strchr("vl", *tag)))) // a speaker or a language
 +            return 1;
 +    }
 +    return 0;
 +}
 +
 +/*
-+ * Whether a start tag reads as text in angle brackets, as in "I <3 you > all":
-+ * it has no attribute, and no end tag follows.
++ * Whether a start tag of a SubRip file is text in angle brackets, as in
++ * "I <3 you > all": it has no attribute, no end tag follows, and it is not an
++ * HTML element that such files leave open.
 + */
 +static int is_plain_text(const char *name, const char *param, const char *rest)
 +{
++    static const char *const html[] = {
++        "big", "body", "center", "div", "em", "hr", "html", "nobr", "p",
++        "small", "span", "strong", "sub", "sup",
++    };
 +    const size_t len = strlen(name);
 +    int i;
 +
 +    if (strchr(name, '/') || (param && strchr(param, '=')))
 +        return 0;
++
++    for (i = 0; i < FF_ARRAY_ELEMS(html); i++) {
++        if (!av_strcasecmp(name, html[i]))
++            return 0;
++    }
 +
 +    // no further, so that a long cue full of tags stays cheap
 +    for (i = 0; i < 1024 && rest[i]; i++) {
@@ -107,18 +85,18 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
   * without dropping any actual text content for the final user.
   */
 -int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in)
-+int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in, int subrip)
++static int markup_to_ass(void *log_ctx, AVBPrint *dst, const char *in, int subrip)
  {
      char *param, buffer[128];
      int len, tag_close, sptr = 0, line_start = 1, an = 0, end = 0;
-@@ -205,12 +256,24 @@
+@@ -204,13 +261,23 @@
+ 
              if (scantag(in+tag_close+1, buffer, &len) && len > 0) {
                  const int skip = len + tag_close;
++                const int can_be_text = subrip && !tag_close;
                  const char *tagname = buffer;
-+                int plain_text;
 +
-+                if (subrip && is_webvtt_tag(buffer)) {
-+                    av_bprintf(dst, "{\\webvtt<%s%s>}", tag_close ? "/" : "", buffer);
++                if (subrip && likely_a_tag && is_webvtt_tag(buffer)) {
 +                    in += skip;
 +                    break;
 +                }
@@ -130,19 +108,19 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                  if ((param = strchr(tagname, ' ')))
                      *param++ = 0;
 +                // WebVTT's bold, italic and underline can have a class
-+                if (tagname[0] && tagname[1] == '.' && strchr("biu", tagname[0]))
++                if (subrip && tagname[0] && tagname[1] == '.' && strchr("biu", tagname[0]))
 +                    buffer[tagname + 1 - buffer] = 0;
-+                plain_text = subrip && !tag_close && is_plain_text(tagname, param, in + skip);
  
                  /* Check if this is likely a tag */
  #define LIKELY_A_TAG_CHAR(x) (((x) >= '0' && (x) <= '9') || \
-@@ -281,14 +344,15 @@
+@@ -281,14 +348,17 @@
                          }
                      }
                      in += skip;
 -                } else if (tagname[0] && !tagname[1] && strchr("bisu", av_tolower(tagname[0]))) {
 +                } else if (tagname[0] && !tagname[1] && strchr("bisu", av_tolower(tagname[0])) &&
-+                           !(plain_text && param && param[strspn(param, " ")])) {
++                           !(can_be_text && param && param[strspn(param, " ")] &&
++                             is_plain_text(tagname, param, in + skip))) {
                      av_bprintf(dst, "{\\%c%d}", (char)av_tolower(tagname[0]), !tag_close);
                      in += skip;
                  } else if (!av_strncasecmp(tagname, "br", 2) &&
@@ -150,45 +128,40 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                      av_bprintf(dst, "\\N");
                      in += skip;
 -                } else if (likely_a_tag) {
-+                } else if (likely_a_tag && !plain_text) {
++                } else if (likely_a_tag &&
++                           !(can_be_text && is_plain_text(tagname, param, in + skip))) {
                      if (!tag_close) // warn only once
                          av_log(log_ctx, AV_LOG_WARNING, "Unrecognized tag %s\n", tagname);
                      in += skip;
+@@ -317,3 +387,13 @@
+ 
+     return 0;
+ }
++
++int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in)
++{
++    return markup_to_ass(log_ctx, dst, in, 0);
++}
++
++int ff_subripmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in)
++{
++    return markup_to_ass(log_ctx, dst, in, 1);
++}
 Index: FFmpeg/libavcodec/htmlsubtitles.h
 ===================================================================
 --- FFmpeg.orig/libavcodec/htmlsubtitles.h
 +++ FFmpeg/libavcodec/htmlsubtitles.h
-@@ -23,6 +23,10 @@
+@@ -25,4 +25,10 @@
  
- #include "libavutil/bprint.h"
+ int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in);
  
--int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in);
 +/**
-+ * @param subrip in is SubRip, where angle brackets can be text and WebVTT's
-+ *               tags are passed on, rather than HTML
++ * Like ff_htmlmarkup_to_ass(), for SubRip, where angle brackets can be text and
++ * tags can be WebVTT's.
 + */
-+int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in, int subrip);
- 
++int ff_subripmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in);
++
  #endif /* AVCODEC_HTMLSUBTITLES_H */
-Index: FFmpeg/libavcodec/samidec.c
-===================================================================
---- FFmpeg.orig/libavcodec/samidec.c
-+++ FFmpeg/libavcodec/samidec.c
-@@ -119,12 +119,12 @@
- 
-     av_bprint_clear(&sami->full);
-     if (sami->source.len) {
--        ret = ff_htmlmarkup_to_ass(avctx, dst_source, sami->source.str);
-+        ret = ff_htmlmarkup_to_ass(avctx, dst_source, sami->source.str, 0);
-         if (ret < 0)
-             goto end;
-         av_bprintf(&sami->full, "{\\i1}%s{\\i0}\\N", sami->encoded_source.str);
-     }
--    ret = ff_htmlmarkup_to_ass(avctx, dst_content, sami->content.str);
-+    ret = ff_htmlmarkup_to_ass(avctx, dst_content, sami->content.str, 0);
-     if (ret < 0)
-         goto end;
-     av_bprintf(&sami->full, "%s", sami->encoded_content.str);
 Index: FFmpeg/libavcodec/srtdec.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/srtdec.c
@@ -198,7 +171,7 @@ Index: FFmpeg/libavcodec/srtdec.c
      }
  
 -    return ff_htmlmarkup_to_ass(avctx, dst, in);
-+    return ff_htmlmarkup_to_ass(avctx, dst, in, 1);
++    return ff_subripmarkup_to_ass(avctx, dst, in);
  }
  
  static int srt_decode_frame(AVCodecContext *avctx, AVSubtitle *sub,
@@ -206,7 +179,7 @@ Index: FFmpeg/libavcodec/webvttenc.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/webvttenc.c
 +++ FFmpeg/libavcodec/webvttenc.c
-@@ -109,7 +109,22 @@
+@@ -109,7 +109,16 @@
  static void webvtt_text_cb(void *priv, const char *text, int len)
  {
      WebVTTContext *s = priv;
@@ -221,20 +194,6 @@ Index: FFmpeg/libavcodec/webvttenc.c
 +        else
 +            av_bprint_chars(&s->buffer, *text, 1);
 +    }
-+}
-+
-+static void webvtt_tag_cb(void *priv, const char *tag, int len)
-+{
-+    WebVTTContext *s = priv;
-+    av_bprint_append_data(&s->buffer, tag, len);
  }
  
  static void webvtt_new_line_cb(void *priv, int forced)
-@@ -148,6 +163,7 @@
-     .alignment        = NULL,
-     .cancel_overrides = webvtt_cancel_overrides_cb,
-     .move             = NULL,
-+    .webvtt_tag       = webvtt_tag_cb,
-     .end              = webvtt_end_cb,
- };
- 
