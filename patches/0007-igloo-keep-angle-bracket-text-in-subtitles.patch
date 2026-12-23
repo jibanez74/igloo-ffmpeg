@@ -1,4 +1,4 @@
-Igloo's fix for text in angle brackets that subtitles lose on the way to WebVTT.
+Igloo's fix for text that subtitles lose on the way to WebVTT or SubRip.
 FFmpeg code under the LGPL, like the files it patches.
 
 - The SubRip decoder took any <word> for a tag and dropped it: "I <3 you > all"
@@ -8,7 +8,8 @@ FFmpeg code under the LGPL, like the files it patches.
   <b>, <u>, <s>, <font> or <br> nor an HTML element whose end tag files leave
   out, as <p> or <li>. <b>, <i>, <u> and <s> with a blank before them or words
   after them, as < b > and <b and c>, need their end tag too. That can be < /b >,
-  as text recognition writes it, which was passed on as text.
+  as text recognition writes it, which was passed on as text. "< i>" at the start
+  of a line needs none, since its end tag can be in a later cue.
 - In SubRip and SAMI, comments, tags with a "-" or ":" in a name that starts with
   a letter, as Word's <o:p>, and Word's <?xml ...> and <![if ...]> were passed on
   as text, and only the browser hid them. They are dropped now, but for a start
@@ -22,19 +23,55 @@ FFmpeg code under the LGPL, like the files it patches.
   ::cue(). <c>, and a letter with a class, as <c.h> or <b.txt>, are text unless
   an end tag follows or the classes are WebVTT's own colors. A voice or language
   tag is text without an end tag when it comes right after a letter or digit, as
-  in "x<v for low, x>v", or names no speaker or language, as <lang.en>.
+  in "x<v for low, x>v", when it names no speaker or language, as <lang.en>, or
+  when an operator follows it, as in "if (a <v && b > c)".
+- A line of only spaces ended a SubRip cue, and one of tabs was kept as an empty
+  line. Both are left out now, and the lines after them are kept.
 - The WebVTT encoder wrote "<" and ">" of the text unescaped, so a player read
   what follows as a tag. They are written as &lt; and &gt;, whatever format the
   text comes from. "&" is not escaped, since SubRip files write character
-  references with it.
+  references with it, and real WebVTT captions escape theirs twice, as D&amp;amp;D.
 - The WebVTT encoder wrote empty lines, which end a cue: the lines after one were
   lost, as after a line that held nothing but a tag. They are left out.
+- The SubRip encoder wrote ASS's hard space, which the WebVTT decoder makes of
+  &nbsp;, as the text "\h". It writes the character U+00A0 now.
+- The time to split a cue's text grew with the square of its length, since
+  sscanf() measures the rest of the text at every character: 500 KB took seconds.
 
+Index: FFmpeg/libavcodec/ass_split.c
+===================================================================
+--- FFmpeg.orig/libavcodec/ass_split.c
++++ FFmpeg/libavcodec/ass_split.c
+@@ -484,19 +484,19 @@
+                                 const char *buf)
+ {
+     const char *text = NULL;
+-    char new_line[2];
+     int text_len = 0;
+ 
+     while (buf && *buf) {
++        const int new_line = buf[0] == '\\' && (buf[1] == 'n' || buf[1] == 'N');
++
+         if (text && callbacks->text &&
+-            (sscanf(buf, "\\%1[nN]", new_line) == 1 ||
+-             !strncmp(buf, "{\\", 2))) {
++            (new_line || !strncmp(buf, "{\\", 2))) {
+             callbacks->text(priv, text, text_len);
+             text = NULL;
+         }
+-        if (sscanf(buf, "\\%1[nN]", new_line) == 1) {
++        if (new_line) {
+             if (callbacks->new_line)
+-                callbacks->new_line(priv, new_line[0] == 'N');
++                callbacks->new_line(priv, buf[1] == 'N');
+             buf += 2;
+         } else if (!strncmp(buf, "{\\", 2)) {
+             buf++;
 Index: FFmpeg/libavcodec/htmlsubtitles.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/htmlsubtitles.c
 +++ FFmpeg/libavcodec/htmlsubtitles.c
-@@ -121,12 +121,207 @@
+@@ -121,15 +121,214 @@
      return 0;
  }
  
@@ -113,8 +150,12 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +            continue;
 +        annotation = after + strcspn(after, BLANKS);
 +        annotation += strspn(annotation, BLANKS);
-+        if (annotated)
-+            return closed || (*annotation && !after_word);
++        if (annotated) {
++            // no name starts with an operator, as in "if (a <v && b > c)"
++            const int op = strspn(annotation, "&|=+*/");
++            return closed || (*annotation && !after_word &&
++                              !(op && strchr(BLANKS, annotation[op])));
++        }
 +        if (*after == '.')
 +            return closed || names[i][1] || is_color_list(after);
 +        return !*annotation && (closed || names[i][1]);
@@ -242,8 +283,12 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +static int markup_to_ass(void *log_ctx, AVBPrint *dst, const char *in, int subrip)
  {
      char *param, buffer[128];
-     int len, tag_close, sptr = 0, line_start = 1, an = 0, end = 0;
-@@ -158,6 +353,23 @@
+-    int len, tag_close, sptr = 0, line_start = 1, an = 0, end = 0;
++    int len, tag_close, sptr = 0, line_start = 1, an = 0;
+     int closing_brace_missing = 0;
+     int i, likely_a_tag;
+ 
+@@ -158,29 +357,52 @@
       */
      struct font_tag stack[16];
  
@@ -266,8 +311,27 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +
      memset(&stack[0], 0, sizeof(stack[0]));
  
-     for (; !end && *in; in++) {
-@@ -180,7 +392,13 @@
+-    for (; !end && *in; in++) {
++    for (; *in; in++) {
+         switch (*in) {
+         case '\r':
+             break;
+         case '\n':
+-            if (line_start) {
+-                end = 1;
++            // an empty line is left out; it does not end the cue
++            if (line_start)
+                 break;
+-            }
+             rstrip_spaces_buf(dst);
+             av_bprintf(dst, "\\N");
+             line_start = 1;
+             break;
+         case ' ':
++        case '\t':
+             if (!line_start)
+                 av_bprint_chars(dst, *in, 1);
+             break;
          case '{':
              handle_open_brace(dst, &in, &an, &closing_brace_missing);
              break;
@@ -282,7 +346,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
              /*
               * "<<" are likely latin guillemets in ASCII or some kind of random
               * style effect; see sub/badsyntax.srt in the FATE samples
-@@ -188,13 +406,13 @@
+@@ -188,13 +410,13 @@
               */
  
              likely_a_tag = 1;
@@ -298,7 +362,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
              if (tag_close)
                  likely_a_tag = 1;
  
-@@ -204,13 +422,31 @@
+@@ -204,13 +426,33 @@
  
              if (scantag(in+tag_close+1, buffer, &len) && len > 0) {
                  const int skip = len + tag_close;
@@ -307,6 +371,8 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +                const char *letter = buffer[0] ? strchr(class_tags, buffer[0]) : NULL;
 +                const int closed = tag_close || (letter && last_end[letter - class_tags] > in);
 +                const int after_word = in > cue && (is_letter(in[-1]) || av_isdigit(in[-1]));
++                // text recognition writes < i>, and its end tag can be in a later cue
++                const int opens_line = line_start && likely_a_tag && len == 3 && buffer[0] == ' ';
 +
 +                // HTML made by Word has <?xml:namespace ...> and <![if ...]>
 +                if ((subrip && likely_a_tag && is_webvtt_tag(buffer, closed, after_word)) ||
@@ -331,7 +397,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
  
                  /* Check if this is likely a tag */
  #define LIKELY_A_TAG_CHAR(x) (((x) >= '0' && (x) <= '9') || \
-@@ -218,7 +454,8 @@
+@@ -218,7 +460,8 @@
                                ((x) >= 'A' && (x) <= 'Z') || \
                                 (x) == '_' || (x) == '/')
                  for (i = 0; tagname[i]; i++) {
@@ -341,13 +407,14 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                          likely_a_tag = 0;
                          break;
                      }
-@@ -281,14 +518,17 @@
+@@ -281,14 +524,18 @@
                          }
                      }
                      in += skip;
 -                } else if (tagname[0] && !tagname[1] && strchr("bisu", av_tolower(tagname[0]))) {
 +                } else if (tagname[0] && !tagname[1] && strchr("bisu", av_tolower(tagname[0])) &&
-+                           !(can_be_text && (!likely_a_tag || (param && param[strspn(param, BLANKS)])) &&
++                           !(can_be_text &&
++                             ((!likely_a_tag && !opens_line) || (param && param[strspn(param, BLANKS)])) &&
 +                             is_plain_text(tagname, param, in + skip, last_comment))) {
                      av_bprintf(dst, "{\\%c%d}", (char)av_tolower(tagname[0]), !tag_close);
                      in += skip;
@@ -361,7 +428,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                      if (!tag_close) // warn only once
                          av_log(log_ctx, AV_LOG_WARNING, "Unrecognized tag %s\n", tagname);
                      in += skip;
-@@ -299,6 +539,7 @@
+@@ -299,11 +546,12 @@
                  av_bprint_chars(dst, *in, 1);
              }
              break;
@@ -369,7 +436,13 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
          default:
              av_bprint_chars(dst, *in, 1);
              break;
-@@ -317,3 +558,13 @@
+         }
+-        if (*in != ' ' && *in != '\r' && *in != '\n')
++        if (*in != ' ' && *in != '\t' && *in != '\r' && *in != '\n')
+             line_start = 0;
+     }
+ 
+@@ -317,3 +565,13 @@
  
      return 0;
  }
@@ -411,6 +484,28 @@ Index: FFmpeg/libavcodec/srtdec.c
  }
  
  static int srt_decode_frame(AVCodecContext *avctx, AVSubtitle *sub,
+Index: FFmpeg/libavcodec/srtenc.c
+===================================================================
+--- FFmpeg.orig/libavcodec/srtenc.c
++++ FFmpeg/libavcodec/srtenc.c
+@@ -140,7 +140,16 @@
+ static void srt_text_cb(void *priv, const char *text, int len)
+ {
+     SRTContext *s = priv;
+-    av_bprint_append_data(&s->buffer, text, len);
++
++    for (; len > 0; text++, len--) {
++        // ASS's hard space
++        if (len > 1 && text[0] == '\\' && text[1] == 'h') {
++            srt_print(s, "\xc2\xa0");
++            text++;
++            len--;
++        } else
++            av_bprint_chars(&s->buffer, *text, 1);
++    }
+ }
+ 
+ static void srt_new_line_cb(void *priv, int forced)
 Index: FFmpeg/libavcodec/webvttenc.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/webvttenc.c
