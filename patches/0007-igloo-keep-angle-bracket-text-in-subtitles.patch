@@ -25,8 +25,8 @@ FFmpeg code under the LGPL, like the files it patches.
   tag is text without an end tag when it comes right after a letter or digit, as
   in "x<v for low, x>v", when it names no speaker or language, as <lang.en>, or
   when an operator and a blank follow it, as in "if (a <v && b > c)".
-- A line of only spaces ended a SubRip cue, and one of tabs was kept as an empty
-  line. Both are left out now, and the lines after them are kept.
+- An empty line, or one of only spaces, ended a SubRip cue, and one of tabs was
+  kept as an empty line. They are left out now, and the lines after them are kept.
 - The WebVTT encoder wrote "<" and ">" of the text unescaped, so a player read
   what follows as a tag. They are written as &lt; and &gt;, whatever format the
   text comes from. "&" is not escaped, since SubRip files write character
@@ -37,7 +37,7 @@ FFmpeg code under the LGPL, like the files it patches.
   &nbsp;, as the text "\h". It writes the character U+00A0 now.
 - The time to split a cue's plain text grew with the square of its length, since
   sscanf() measures the rest of the text at every character: 500 KB took seconds.
-  It still does so once for every tag or override code.
+  It still does so for every tag and override code.
 
 Index: FFmpeg/libavcodec/ass_split.c
 ===================================================================
