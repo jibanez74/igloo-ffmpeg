@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Fails unless WebVTT made from a subtitle keeps text in angle brackets as text
+# and markup as markup (patch 0007).
+#   check-subtitle-text.sh <ffmpeg>
+set -euo pipefail
+ffmpeg=$1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+status=0
+
+# check <format> <cue text> <WebVTT cue text>
+check() {
+  local got file=$work/in.$1
+  case $1 in
+    srt) printf '1\n00:00:01,000 --> 00:00:02,000\n%s\n\n' "$2" > "$file" ;;
+    vtt) printf 'WEBVTT\n\n00:01.000 --> 00:02.000\n%s\n\n' "$2" > "$file" ;;
+    ass)
+      printf '%s\n' '[Script Info]' 'ScriptType: v4.00+' '' '[Events]' \
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text' \
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,$2" > "$file"
+      ;;
+  esac
+  got=$("$ffmpeg" -v error -i "$file" -c:s webvtt -f webvtt pipe:1 | sed 1,3d)
+  if [[ $got != "$3" ]]; then
+    printf '%s: %s\n  want %s\n  got  %s\n' "$1" "$2" "$3" "$got"
+    status=1
+  fi
+}
+
+# Words in angle brackets
+check srt 'I <3 you > all' 'I &lt;3 you &gt; all'
+check srt 'x <y> z' 'x &lt;y&gt; z'
+check srt 'a <b and c> d' 'a &lt;b and c&gt; d'
+check srt '1 < 2 & 3 > 2' '1 &lt; 2 & 3 &gt; 2'
+check srt '<<Le Cirque>>' '&lt;&lt;Le Cirque&gt;&gt;'
+check srt 'at <12:30> sharp' 'at &lt;12:30&gt; sharp'
+
+# SubRip's own markup, and HTML it does not know
+check srt '<i>a</i> <B>b</B> <font color="red">c</font>' '<i>a</i> <b>b</b> c'
+check srt '<i>open' '<i>open</i>'
+check srt '<b >a</b> <i class="x">b</i>' '<b>a</b> <i>b</i>'
+check srt '<em>a</em> <span class="x">b' 'a b'
+check srt 'a</p> <i>b<i/>' 'a <i>b</i>'
+
+# WebVTT's markup in a SubRip file
+check srt '<c.yellow>a</c> <v Bob>b <00:00:01.500>c' '<c.yellow>a</c> <v Bob>b <00:00:01.500>c'
+check srt '<c>a</c> <b.loud>b</b> <lang en>c</lang>' '<c>a</c> <b>b</b> <lang en>c</lang>'
+check srt '<ruby>a<rt>b</rt></ruby>' '<ruby>a<rt>b</rt></ruby>'
+
+# Text that spells markup, where the format can tell the two apart
+check vtt 'Name the &lt;i&gt; tag' 'Name the &lt;i&gt; tag'
+check vtt '<i>a</i> &lt;c.yellow&gt; b --&gt; c' '<i>a</i> &lt;c.yellow&gt; b --&gt; c'
+check ass 'a <b and c> {\i1}d{\i0}' 'a &lt;b and c&gt; <i>d</i>'
+
+exit "$status"
