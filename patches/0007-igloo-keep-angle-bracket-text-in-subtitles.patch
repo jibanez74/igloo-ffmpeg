@@ -20,9 +20,9 @@ FFmpeg code under the LGPL, like the files it patches.
   WebVTT read them again. So ruby text follows its base on the same line, as that
   of a plain <ruby> did, and a page has no class or voice left to style with
   ::cue(). <c>, and a letter with a class, as <c.h> or <b.txt>, are text unless
-  an end tag follows or the classes are WebVTT's own colors. So is a voice or
-  language tag right after a letter or digit, as in "x<v for low, x>v", and one
-  that names no speaker or language, as <lang.en>.
+  an end tag follows or the classes are WebVTT's own colors. A voice or language
+  tag is text without an end tag when it comes right after a letter or digit, as
+  in "x<v for low, x>v", or names no speaker or language, as <lang.en>.
 - The WebVTT encoder wrote "<" and ">" of the text unescaped, so a player read
   what follows as a tag. They are written as &lt; and &gt;, whatever format the
   text comes from. "&" is not escaped, since SubRip files write character
@@ -34,7 +34,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/htmlsubtitles.c
 +++ FFmpeg/libavcodec/htmlsubtitles.c
-@@ -121,12 +121,206 @@
+@@ -121,12 +121,207 @@
      return 0;
  }
  
@@ -109,14 +109,15 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +
 +        if (!av_strstart(tag, names[i], &after))
 +            continue;
++        if (*after && !strchr(BLANKS, *after) && !(*after == '.' && is_class_list(after)))
++            continue;
 +        annotation = after + strcspn(after, BLANKS);
 +        annotation += strspn(annotation, BLANKS);
-+        if (!*after || strchr(BLANKS, *after))
-+            return annotated == !!*annotation &&
-+                   (closed || (names[i][0] != 'c' && !(annotated && after_word)));
-+        if (*after == '.' && is_class_list(after))
-+            return closed || is_color_list(after) ||
-+                   (annotated ? *annotation && !after_word : names[i][1]);
++        if (annotated)
++            return closed || (*annotation && !after_word);
++        if (*after == '.')
++            return closed || names[i][1] || is_color_list(after);
++        return !*annotation && (closed || names[i][1]);
 +    }
 +    return 0;
 +}
@@ -136,7 +137,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 + */
 +static int is_style_name(const char *name)
 +{
-+    return strspn(name, "bisuBISU") == 1 && strspn(name + 1, ">" BLANKS);
++    return strspn(name, "bisuBISU") == 1 && name[1 + strspn(name + 1, BLANKS)] == '>';
 +}
 +
 +/*
@@ -242,7 +243,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
  {
      char *param, buffer[128];
      int len, tag_close, sptr = 0, line_start = 1, an = 0, end = 0;
-@@ -158,6 +352,21 @@
+@@ -158,6 +353,21 @@
       */
      struct font_tag stack[16];
  
@@ -264,7 +265,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
      memset(&stack[0], 0, sizeof(stack[0]));
  
      for (; !end && *in; in++) {
-@@ -180,7 +389,13 @@
+@@ -180,7 +390,13 @@
          case '{':
              handle_open_brace(dst, &in, &an, &closing_brace_missing);
              break;
@@ -279,7 +280,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
              /*
               * "<<" are likely latin guillemets in ASCII or some kind of random
               * style effect; see sub/badsyntax.srt in the FATE samples
-@@ -188,13 +403,13 @@
+@@ -188,13 +404,13 @@
               */
  
              likely_a_tag = 1;
@@ -295,14 +296,16 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
              if (tag_close)
                  likely_a_tag = 1;
  
-@@ -204,13 +419,31 @@
+@@ -204,13 +420,33 @@
  
              if (scantag(in+tag_close+1, buffer, &len) && len > 0) {
                  const int skip = len + tag_close;
 +                const int can_be_text = subrip && !tag_close;
                  const char *tagname = buffer;
 +                const char *letter = buffer[0] ? strchr(class_tags, buffer[0]) : NULL;
-+                const int closed = tag_close || (letter && last_end[letter - class_tags] > in);
++                const int closed = tag_close || (letter && last_end[letter - class_tags] > in) ||
++                                   (subrip && av_strstart(buffer, "lang", NULL) &&
++                                    has_end_tag("lang", in + len, last_comment));
 +                const int after_word = in > cue && (is_letter(in[-1]) || av_isdigit(in[-1]));
 +
 +                // HTML made by Word has <?xml:namespace ...> and <![if ...]>
@@ -328,7 +331,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
  
                  /* Check if this is likely a tag */
  #define LIKELY_A_TAG_CHAR(x) (((x) >= '0' && (x) <= '9') || \
-@@ -218,7 +451,8 @@
+@@ -218,7 +454,8 @@
                                ((x) >= 'A' && (x) <= 'Z') || \
                                 (x) == '_' || (x) == '/')
                  for (i = 0; tagname[i]; i++) {
@@ -338,7 +341,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                          likely_a_tag = 0;
                          break;
                      }
-@@ -281,14 +515,17 @@
+@@ -281,14 +518,17 @@
                          }
                      }
                      in += skip;
@@ -358,7 +361,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                      if (!tag_close) // warn only once
                          av_log(log_ctx, AV_LOG_WARNING, "Unrecognized tag %s\n", tagname);
                      in += skip;
-@@ -299,6 +536,7 @@
+@@ -299,6 +539,7 @@
                  av_bprint_chars(dst, *in, 1);
              }
              break;
@@ -366,7 +369,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
          default:
              av_bprint_chars(dst, *in, 1);
              break;
-@@ -317,3 +555,13 @@
+@@ -317,3 +558,13 @@
  
      return 0;
  }
