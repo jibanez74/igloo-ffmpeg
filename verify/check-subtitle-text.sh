@@ -44,6 +44,8 @@ check srt 'press <c> or <v>, <yes/no>' 'press &lt;c&gt; or &lt;v&gt;, &lt;yes/no
 check srt 'I <3 = love> <Jean-Luc> <12:30>' 'I &lt;3 = love&gt; &lt;Jean-Luc&gt; &lt;12:30&gt;'
 check srt '<2 + 2 = 4>, <3 x = 6>, <a + b = c>' '&lt;2 + 2 = 4&gt;, &lt;3 x = 6&gt;, &lt;a + b = c&gt;'
 check srt 'press <c> or <y><!-- </c> </y> -->' 'press &lt;c&gt; or &lt;y&gt;'
+check srt 'if a < b > c, <<i>>' 'if a &lt; b &gt; c, &lt;&lt;i&gt;&gt;'
+check srt 'a <i.e> b <v Ann </i>c' 'a &lt;i.e&gt; b c'
 check srt '<<!-- a -->> <!-- b <y> </y>' '&lt;&gt; &lt;!-- b'
 check srt 'x <y> <b.txt> </y z </b. z' 'x &lt;y&gt; &lt;b.txt&gt; &lt;/y z &lt;/b. z'
 check srt 'a <i.e> b </i.>' 'a &lt;i.e&gt; b &lt;/i.&gt;'
@@ -58,6 +60,8 @@ check srt '<em>a</em> <span class="x">b <P>c <center>d' 'a b c d'
 check srt $'<ul><li>a\n<li>b</ul> <y>c</y>' $'a\nb c'
 check srt '<html><head><body><p>a</html>' 'a'
 check srt '<y class = "x">a <y	id=x>b' 'a b'
+check srt '<when x = 5>a < i>b</i>' 'a <i>b</i>'
+check srt $'<font\ncolor="red">a</font> <i\nclass="x">b</i>' 'a <i>b</i>'
 check srt '<table><colgroup><col><tr><td>a <td>b</table>' 'a b'
 check srt 'a</p> <i>b<i/> <x />c' 'a <i>b c</i>'
 check srt $'<i\tclass="x">a</i>\n<!-- <b> -->\nb<o:p></o:p>' $'<i>a</i>\nb'
@@ -68,6 +72,7 @@ check srt $'<c >a</c > <b.loud>b</b> <lang en>c</lang> <v\tBob>d' 'a <b>b</b> c 
 check srt '<c.yellow.bg_blue>a <b.lime>b</b.lime> <c.hot>c</c.hot>' 'a <b>b</b> c'
 check srt "<b.loud>$(printf 'x%.0s' {1..1100})</b>" "<b>$(printf 'x%.0s' {1..1100})</b>"
 check srt '<ruby>a<rt.small>b</rt></ruby> <v.loud Bob>c <v Support <Tier-2>d</v>' 'ab c d'
+check srt $'<v\nBob>a <v Ann <!--x>b</v> <v Eve -->c' 'a b c'
 
 # A line left empty, which would end the cue
 check srt $'<00:01.200>\na\n<00:01.500>\n<span>\nb' $'a\nb'
