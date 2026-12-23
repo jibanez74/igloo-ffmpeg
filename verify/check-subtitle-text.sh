@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails unless WebVTT made from a subtitle keeps text in angle brackets as text
-# and markup as markup (patch 0007).
+# and markup as markup, and no line or hard space of a cue gets lost (patch 0007).
 #   check-subtitle-text.sh <ffmpeg>
 set -euo pipefail
 ffmpeg=$1
@@ -9,12 +9,12 @@ trap 'rm -rf "$work"' EXIT
 status=0
 
 # check <format> <cue text> <WebVTT cue text>: a second cue follows, which has to
-# stay the only other one
+# stay the only other one. The format "vtt-srt" goes by way of SubRip in Matroska.
 check() {
-  local got file=$work/in.$1
+  local got file=$work/in.${1%-srt}
   case $1 in
     srt) printf '1\n00:00:01,000 --> 00:00:02,000\n%s\n\n2\n00:00:02,000 --> 00:00:03,000\nend\n\n' "$2" > "$file" ;;
-    vtt) printf 'WEBVTT\n\n00:01.000 --> 00:02.000\n%s\n\n00:02.000 --> 00:03.000\nend\n\n' "$2" > "$file" ;;
+    vtt | vtt-srt) printf 'WEBVTT\n\n00:01.000 --> 00:02.000\n%s\n\n00:02.000 --> 00:03.000\nend\n\n' "$2" > "$file" ;;
     smi) printf '<SAMI><BODY>\n<SYNC Start=1000><P>%s\n<SYNC Start=2000><P>end\n<SYNC Start=3000><P>&nbsp;\n</BODY></SAMI>\n' "$2" > "$file" ;;
     ass)
       printf '%s\n' '[Script Info]' 'ScriptType: v4.00+' '' '[Events]' \
@@ -23,6 +23,10 @@ check() {
         'Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,end' > "$file"
       ;;
   esac
+  if [[ $1 == *-srt ]]; then
+    "$ffmpeg" -nostdin -v fatal -y -i "$file" -c:s srt -f matroska "$work/in.mkv" || status=1
+    file=$work/in.mkv
+  fi
   got=$("$ffmpeg" -nostdin -v fatal -i "$file" -c:s webvtt -f webvtt pipe:1) || got='ffmpeg failed'
   if [[ $got != $'WEBVTT\n\n00:01.000 --> 00:02.000\n'"$3"$'\n\n00:02.000 --> 00:03.000\nend' ]]; then
     printf '%s: %s\n  want %s\n  got  %s\n' "$1" "$2" "$3" "$got"
@@ -66,6 +70,9 @@ check srt 'use x<v.min, x>0, <lang.en>, <y> </ y> and <field value=>' 'use x&lt;
 check srt 'en<lang.x ja>a</lang> <lang.y>b</lang> x<v.red >0 <lang.red> < /i and y > z' 'ena b x&lt;v.red &gt;0 &lt;lang.red&gt; &lt; /i and y &gt; z'
 check srt '<v.loud Bob>a</v> <v.min Ann>b <lang.x en>c' 'a b c'
 check srt $'a <\nb = c > d' $'a &lt;\nb = c &gt; d'
+check srt $'if (a <v && b > d) <v | x>\n<v &Co>c <v &&>d' $'if (a &lt;v && b &gt; d) &lt;v | x&gt;\nc d'
+check srt $'a\n< i>b < b> c' $'a\n<i>b &lt; b&gt; c</i>'
+check srt $'< b > c\n<< i>>' $'&lt; b &gt; c\n&lt;&lt; i&gt;&gt;'
 check srt '<when x = 5>a < i>b</i>' 'a <i>b</i>'
 check srt $'<font\ncolor="red">a</font> <i\nclass="x">b</i>' 'a <i>b</i>'
 check srt '<table><colgroup><col><tr><td>a <td>b</table>' 'a b'
@@ -84,12 +91,19 @@ check srt $'<v\nBob>a <v Support <Tier-2>b' 'a &lt;v Support &lt;Tier-2&gt;b'
 
 # A line left empty, which would end the cue
 check srt $'<00:01.200>\na\n<00:01.500>\n<span>\nb' $'a\nb'
+check srt $'\t\nFirst\n \n \t \n<i>Second</i>\n \n\tLast\t.\n \n\t\t' $'First\n<i>Second</i>\nLast\t.'
 check ass 'a\N\N{\i1}b{\i0}' $'a\n<i>b</i>'
+check ass 'a\nb' $'a\nb'
 
 # Text that spells markup, where the format can tell the two apart
 check vtt 'Name the &lt;i&gt; tag' 'Name the &lt;i&gt; tag'
 check vtt '<i>a</i> &lt;c.yellow&gt; b --&gt; c' '<i>a</i> &lt;c.yellow&gt; b --&gt; c'
+# Live captions escape twice, and read right because "&" is written as it is
+check vtt '&amp;gt;&amp;gt; D&amp;amp;D, I&amp;apos;m' '&gt;&gt; D&amp;D, I&apos;m'
 check ass 'a <b and c> {\i1}d{\i0}' 'a &lt;b and c&gt; <i>d</i>'
+
+# A hard space, which SubRip has no code for
+check vtt-srt $'a&nbsp;b\n&nbsp;\nC:\\home&nbsp;' $'a\xc2\xa0b\n\xc2\xa0\nC:\\\xe2\x81\xa0home\xc2\xa0'
 
 # SAMI is HTML, so a tag it does not know is still a tag
 check smi 'x <y>z</y> <I>a</I> <i.e.> b' 'x z <i>a</i> &lt;i.e.&gt; b'
@@ -97,5 +111,17 @@ check smi '<i>type < /i > here</i>' '<i>type &lt; /i &gt; here</i>'
 check smi 'go <-- back --> at <12:30>' 'go &lt;-- back --&gt; at &lt;12:30&gt;'
 check smi 'x<?xml:namespace prefix = o ns = "urn:schemas-microsoft-com:office:office" /><![if !a]>.<![endif]> y' 'x. y'
 check smi 'x<o:p></o:p> <my-tag>y</my-tag><!-- <b> -->' 'x y'
+
+# Three cues of 900 KB, which take a minute when the time grows with the square
+{
+  text=$(printf 'some words %.0s' {1..80000})
+  for i in 1 2 3; do printf '%s\n00:00:0%s,000 --> 00:00:0%s,500\n%s\n\n' "$i" "$i" "$i" "$text"; done
+} > "$work/long.srt"
+SECONDS=0
+"$ffmpeg" -nostdin -v fatal -i "$work/long.srt" -c:s webvtt -f webvtt pipe:1 > "$work/long.vtt" || status=1
+if ((SECONDS > 10)) || (($(wc -c < "$work/long.vtt") < 2600000)); then
+  echo "long cues: ${SECONDS} s for $(wc -c < "$work/long.vtt") bytes"
+  status=1
+fi
 
 exit "$status"
