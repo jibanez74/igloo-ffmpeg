@@ -40,16 +40,17 @@ check srt 'at <12:30> sharp, <00:01.500 or so>' 'at &lt;12:30&gt; sharp, &lt;00:
 check srt 'a --> b' 'a --&gt; b'
 check srt 'see <i.e.> the <c.f.> <<b.loud>> bank' 'see &lt;i.e.&gt; the &lt;c.f.&gt; &lt;&lt;b.loud&gt;&gt; bank'
 check srt 'open <c.h>, <i.e> and <b.txt>' 'open &lt;c.h&gt;, &lt;i.e&gt; and &lt;b.txt&gt;'
-check srt 'press <v> to paste' 'press &lt;v&gt; to paste'
+check srt 'press <c> or <v>, <yes/no>' 'press &lt;c&gt; or &lt;v&gt;, &lt;yes/no&gt;'
 check srt 'I <3 = love> <Jean-Luc> <12:30>' 'I &lt;3 = love&gt; &lt;Jean-Luc&gt; &lt;12:30&gt;'
 check srt 'x <y> <b.txt> </y z </b. z' 'x &lt;y&gt; &lt;b.txt&gt; &lt;/y z &lt;/b. z'
+check srt 'a <i.e> b </i.>' 'a &lt;i.e&gt; b &lt;/i.&gt;'
 check srt "<y>$(printf 'x%.0s' {1..1000})</y>" "$(printf 'x%.0s' {1..1000})"
 check srt "<y>$(printf 'x%.0s' {1..1100})</y>" "&lt;y&gt;$(printf 'x%.0s' {1..1100})"
 
 # SubRip's own markup, and HTML it does not know
 check srt '<i>a</i> <B>b</B> <font color="red">c</font>' '<i>a</i> <b>b</b> c'
 check srt '<i>open' '<i>open</i>'
-check srt '<b >a</b> <i class="x">b</i>' '<b>a</b> <i>b</i>'
+check srt '<b >a</b> <i class="x">b</i> <u class = "x">c' '<b>a</b> <i>b</i> <u>c</u>'
 check srt '<em>a</em> <span class="x">b <P>c <center>d' 'a b c d'
 check srt $'<ul><li>a\n<li>b</ul> <y>c</y>' $'a\nb c'
 check srt '<table><colgroup><col><tr><td>a <td>b</table>' 'a b'
@@ -58,7 +59,7 @@ check srt $'<i\tclass="x">a</i>\n<!-- <b> -->\nb<o:p></o:p>' $'<i>a</i>\nb'
 
 # WebVTT's tags in a SubRip file
 check srt '<c.yellow>a</c> <v Bob>b <00:00:01.500>c<01:01.500> d' 'a b c d'
-check srt $'<c>a</c> <b.loud>b</b> <lang en>c</lang> <v\tBob>d' 'a <b>b</b> c d'
+check srt $'<c >a</c > <b.loud>b</b> <lang en>c</lang> <v\tBob>d' 'a <b>b</b> c d'
 check srt '<c.yellow.bg_blue>a <b.lime>b</b.lime> <c.hot>c</c.hot>' 'a <b>b</b> c'
 check srt "<b.loud>$(printf 'x%.0s' {1..1100})</b>" "<b>$(printf 'x%.0s' {1..1100})</b>"
 check srt '<ruby>a<rt.small>b</rt></ruby> <v.loud Bob>c' 'ab c'
@@ -74,6 +75,7 @@ check ass 'a <b and c> {\i1}d{\i0}' 'a &lt;b and c&gt; <i>d</i>'
 
 # SAMI is HTML, so a tag it does not know is still a tag
 check smi 'x <y>z</y> <I>a</I> <i.e.> b' 'x z <i>a</i> &lt;i.e.&gt; b'
+check smi 'go <-- back --> at <12:30>' 'go &lt;-- back --&gt; at &lt;12:30&gt;'
 check smi 'x<o:p></o:p> <my-tag>y</my-tag><!-- <b> -->' 'x y'
 
 exit "$status"
