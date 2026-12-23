@@ -42,10 +42,10 @@ check srt 'see <i.e.> the <c.f.> <<b.loud>> bank' 'see &lt;i.e.&gt; the &lt;c.f.
 check srt 'open <c.h>, <i.e> and <b.txt>' 'open &lt;c.h&gt;, &lt;i.e&gt; and &lt;b.txt&gt;'
 check srt 'press <c> or <v>, <yes/no>' 'press &lt;c&gt; or &lt;v&gt;, &lt;yes/no&gt;'
 check srt 'I <3 = love> <Jean-Luc> <12:30>' 'I &lt;3 = love&gt; &lt;Jean-Luc&gt; &lt;12:30&gt;'
-check srt '<2 + 2 = 4>, <3 x = 6>, <a + b = c>' '&lt;2 + 2 = 4&gt;, &lt;3 x = 6&gt;, &lt;a + b = c&gt;'
+check srt '<2 + 2 = 4>, <3 x = 6>, <a + b = c>, <if x == 1>' '&lt;2 + 2 = 4&gt;, &lt;3 x = 6&gt;, &lt;a + b = c&gt;, &lt;if x == 1&gt;'
 check srt 'press <c> or <y><!-- </c> </y> -->' 'press &lt;c&gt; or &lt;y&gt;'
 check srt 'if a < b > c, <<i>>' 'if a &lt; b &gt; c, &lt;&lt;i&gt;&gt;'
-check srt 'a <i.e> b <v Ann </i>c' 'a &lt;i.e&gt; b c'
+check srt $'use x<v for the low setting.\n<i>keep it</i>' $'use x&lt;v for the low setting.\n<i>keep it</i>'
 check srt '<<!-- a -->> <!-- b <y> </y>' '&lt;&gt; &lt;!-- b'
 check srt 'x <y> <b.txt> </y z </b. z' 'x &lt;y&gt; &lt;b.txt&gt; &lt;/y z &lt;/b. z'
 check srt 'a <i.e> b </i.>' 'a &lt;i.e&gt; b &lt;/i.&gt;'
@@ -71,8 +71,8 @@ check srt '<c.yellow>a</c> <v Bob>b <00:00:01.500>c<01:01.500> d' 'a b c d'
 check srt $'<c >a</c > <b.loud>b</b> <lang en>c</lang> <v\tBob>d' 'a <b>b</b> c d'
 check srt '<c.yellow.bg_blue>a <b.lime>b</b.lime> <c.hot>c</c.hot>' 'a <b>b</b> c'
 check srt "<b.loud>$(printf 'x%.0s' {1..1100})</b>" "<b>$(printf 'x%.0s' {1..1100})</b>"
-check srt '<ruby>a<rt.small>b</rt></ruby> <v.loud Bob>c <v Support <Tier-2>d</v>' 'ab c d'
-check srt $'<v\nBob>a <v Ann <!--x>b</v> <v Eve -->c' 'a b c'
+check srt '<ruby>a<rt.small>b</rt></ruby> <v.loud Bob>c' 'ab c'
+check srt $'<v\nBob>a <v Support <Tier-2>b' 'a &lt;v Support &lt;Tier-2&gt;b'
 
 # A line left empty, which would end the cue
 check srt $'<00:01.200>\na\n<00:01.500>\n<span>\nb' $'a\nb'
@@ -86,6 +86,7 @@ check ass 'a <b and c> {\i1}d{\i0}' 'a &lt;b and c&gt; <i>d</i>'
 # SAMI is HTML, so a tag it does not know is still a tag
 check smi 'x <y>z</y> <I>a</I> <i.e.> b' 'x z <i>a</i> &lt;i.e.&gt; b'
 check smi 'go <-- back --> at <12:30>' 'go &lt;-- back --&gt; at &lt;12:30&gt;'
+check smi 'x<?xml:namespace prefix = o ns = "urn:schemas-microsoft-com:office:office" /><![if !a]>.<![endif]> y' 'x. y'
 check smi 'x<o:p></o:p> <my-tag>y</my-tag><!-- <b> -->' 'x y'
 
 exit "$status"

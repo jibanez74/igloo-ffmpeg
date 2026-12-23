@@ -8,11 +8,11 @@ FFmpeg code under the LGPL, like the files it patches.
   <b>, <u>, <s>, <font> or <br> nor an HTML element whose end tag files leave
   out, as <p> or <li>. <b>, <i>, <u> and <s> with a blank before them or words
   after them, as < b > and <b and c>, need their end tag too.
-- In SubRip and SAMI, comments, and tags with a "-" or ":" in a name that starts
-  with a letter, as Word's <o:p>, were passed on as text, and only the browser
-  hid them. They are dropped now, but for a start tag of a SubRip file that is
-  text by the rule above. A tab or line break ends a tag's name as a space does.
-  SAMI, which is HTML, is otherwise read as before.
+- In SubRip and SAMI, comments, tags with a "-" or ":" in a name that starts with
+  a letter, as Word's <o:p>, and Word's <?xml ...> and <![if ...]> were passed on
+  as text, and only the browser hid them. They are dropped now, but for a start
+  tag of a SubRip file that is text by the rule above. A tab or line break ends a
+  tag's name as a space does. SAMI, which is HTML, is otherwise read as before.
 - WebVTT's own tags, which SubRip files made from WebVTT carry, are all dropped:
   a class, voice, language, ruby or timestamp tag, and the class of a <b>, <i>
   or <u>. Before, those with a class and timestamps were passed on as text, and
@@ -31,29 +31,11 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/htmlsubtitles.c
 +++ FFmpeg/libavcodec/htmlsubtitles.c
-@@ -121,12 +121,200 @@
+@@ -121,12 +121,174 @@
      return 0;
  }
  
 +#define BLANKS " \t\n\f\r"
-+
-+/*
-+ * Like scantag(), for a tag of WebVTT's: the name of a speaker can hold a "<".
-+ */
-+static int scan_webvtt_tag(const char *in, char *buffer, int *lenp)
-+{
-+    int len;
-+
-+    for (len = 0; len < 128 && in[len]; len++) {
-+        if (in[len] == '>') {
-+            buffer[len] = '\0';
-+            *lenp = len + 1;
-+            return 1;
-+        }
-+        buffer[len] = in[len];
-+    }
-+    return 0;
-+}
 +
 +/*
 + * Whether the rest of a WebVTT tag, from the end of its name on, is a list of
@@ -137,22 +119,13 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +}
 +
 +/*
-+ * The first end tag of a SubRip cue before limit, or NULL: not one in a comment
-+ * or in the words of a WebVTT tag.
++ * The first end tag of a SubRip cue before limit and not in a comment, or NULL.
 + */
 +static const char *next_end_tag(const char *in, const char *limit, const char *last_comment)
 +{
-+    char tag[128];
-+    int len;
-+
 +    while (in < limit && (in = memchr(in, '<', limit - in)) && in[1] != '/') {
 +        const char *comment = comment_end(in, last_comment);
-+        if (comment)
-+            in = comment;
-+        else if (strchr("vl", in[1]) && scan_webvtt_tag(in + 1, tag, &len) && is_webvtt_tag(tag, 0))
-+            in += len;
-+        else
-+            in++;
++        in = comment ? comment : in + 1;
 +    }
 +    return in && in < limit ? in : NULL;
 +}
@@ -187,7 +160,8 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +    if (c < 'a' || c > 'z')
 +        return 0;
 +    param += strcspn(param, BLANKS "=");
-+    return param[strspn(param, BLANKS)] == '=';
++    param += strspn(param, BLANKS);
++    return *param == '=' && param[1] != '=';
 +}
 +
 +/*
@@ -233,7 +207,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
  {
      char *param, buffer[128];
      int len, tag_close, sptr = 0, line_start = 1, an = 0, end = 0;
-@@ -158,6 +346,21 @@
+@@ -158,6 +320,21 @@
       */
      struct font_tag stack[16];
  
@@ -255,10 +229,12 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
      memset(&stack[0], 0, sizeof(stack[0]));
  
      for (; !end && *in; in++) {
-@@ -181,6 +384,12 @@
+@@ -180,7 +357,13 @@
+         case '{':
              handle_open_brace(dst, &in, &an, &closing_brace_missing);
              break;
-         case '<':
+-        case '<':
++        case '<': {
 +            const char *comment = comment_end(in, last_comment);
 +            if (comment) {
 +                in = comment;
@@ -268,7 +244,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
              /*
               * "<<" are likely latin guillemets in ASCII or some kind of random
               * style effect; see sub/badsyntax.srt in the FATE samples
-@@ -188,7 +397,7 @@
+@@ -188,7 +371,7 @@
               */
  
              likely_a_tag = 1;
@@ -277,23 +253,21 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                  av_bprint_chars(dst, '<', 1);
                  likely_a_tag = 0;
                  in++;
-@@ -202,23 +411,41 @@
+@@ -204,21 +387,39 @@
  
-             len = 0;
- 
-+            const char *letter = in[1] ? strchr(class_tags, in[1]) : NULL;
-+            const int closed = tag_close || (letter && last_end[letter - class_tags] > in);
-+
-+            if (subrip && likely_a_tag && scan_webvtt_tag(in+tag_close+1, buffer, &len) &&
-+                is_webvtt_tag(buffer, closed)) {
-+                in += len + tag_close;
-+                break;
-+            }
-+
              if (scantag(in+tag_close+1, buffer, &len) && len > 0) {
                  const int skip = len + tag_close;
 +                const int can_be_text = subrip && !tag_close;
                  const char *tagname = buffer;
++                const char *letter = buffer[0] ? strchr(class_tags, buffer[0]) : NULL;
++                const int closed = tag_close || (letter && last_end[letter - class_tags] > in);
++
++                // HTML made by Word has <?xml:namespace ...> and <![if ...]>
++                if ((subrip && likely_a_tag && is_webvtt_tag(buffer, closed)) ||
++                    av_stristart(buffer, "?xml", NULL) || av_strstart(buffer, "![", NULL)) {
++                    in += skip;
++                    break;
++                }
 +
                  while (*tagname == ' ') {
                      likely_a_tag = 0;
@@ -321,7 +295,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                          likely_a_tag = 0;
                          break;
                      }
-@@ -281,14 +508,17 @@
+@@ -281,14 +482,17 @@
                          }
                      }
                      in += skip;
@@ -341,7 +315,15 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                      if (!tag_close) // warn only once
                          av_log(log_ctx, AV_LOG_WARNING, "Unrecognized tag %s\n", tagname);
                      in += skip;
-@@ -317,3 +547,13 @@
+@@ -299,6 +503,7 @@
+                 av_bprint_chars(dst, *in, 1);
+             }
+             break;
++        }
+         default:
+             av_bprint_chars(dst, *in, 1);
+             break;
+@@ -317,3 +522,13 @@
  
      return 0;
  }
