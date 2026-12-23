@@ -3,17 +3,17 @@ FFmpeg code under the LGPL, like the files it patches.
 
 - The SubRip decoder took any <word> for a tag and dropped it: "I <3 you > all"
   and "x <y> z" lost text. A start tag is text now when it has no attribute, no
-  end tag follows within 1024 characters, and it is neither <i>, <b>, <u>, <s>,
+  end tag follows within 1024 bytes, and it is neither <i>, <b>, <u>, <s>,
   <font> or <br> nor an HTML element whose end tag files leave out, as <p> or
-  <li>. <b>, <i> and <u> with words after them, as <b and c>, need their end tag
-  too. SAMI, which is HTML, is read as before.
+  <li>. <b>, <i>, <u> and <s> with words after them, as <b and c>, need their
+  end tag too. SAMI, which is HTML, is read as before.
 - WebVTT's own tags, which SubRip files made from WebVTT carry, are all dropped:
   a class, voice, language, ruby or timestamp tag, and the class of a <b>, <i>
   or <u>. Before, those with a class and timestamps were passed on as text, and
   WebVTT read them again. So ruby text follows its base on the same line, as that
   of a plain <ruby> did, and a page has no class or voice left to style with
-  ::cue(). A letter with a class, as <c.h> or <b.txt>, needs its end tag to be
-  one.
+  ::cue(). A letter with a class is text, as in <c.h> or <b.txt>, unless an end
+  tag follows or its classes are WebVTT's own colors.
 - The WebVTT encoder wrote "<" and ">" of the text unescaped, so a player read
   what follows as a tag. They are written as &lt; and &gt;, whatever format the
   text comes from. "&" is not escaped, since SubRip files write character
@@ -25,7 +25,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/htmlsubtitles.c
 +++ FFmpeg/libavcodec/htmlsubtitles.c
-@@ -122,11 +122,98 @@
+@@ -122,11 +122,127 @@
  }
  
  /*
@@ -44,28 +44,37 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +}
 +
 +/*
-+ * Whether an end tag of that name follows, and not further than a long cue full
-+ * of tags can afford to look.
++ * Whether a list of classes names only the colors WebVTT itself defines, which
++ * no text in angle brackets looks like.
 + */
-+static int has_end_tag(const char *name, size_t len, const char *rest)
++static int is_color_list(const char *rest)
 +{
++    static const char *const colors[] = {
++        "white", "lime", "cyan", "red", "yellow", "magenta", "blue", "black",
++    };
 +    int i;
 +
-+    for (i = 0; i < 1024 && rest[i]; i++) {
-+        if (rest[i] == '<' && rest[i + 1] == '/' &&
-+            !av_strncasecmp(rest + i + 2, name, len) &&
-+            (rest[i + 2 + len] == '>' || rest[i + 2 + len] == ' '))
-+            return 1;
++    while (*rest == '.') {
++        const char *after = NULL;
++        rest++;
++        av_strstart(rest, "bg_", &rest);
++        for (i = 0; i < FF_ARRAY_ELEMS(colors); i++) {
++            if (av_strstart(rest, colors[i], &after) && (!*after || strchr(". \t", *after)))
++                break;
++        }
++        if (i == FF_ARRAY_ELEMS(colors))
++            return 0;
++        rest = after;
 +    }
-+    return 0;
++    return 1;
 +}
 +
 +/*
 + * Whether a tag is one of WebVTT's, which a SubRip file made from WebVTT can
 + * still carry: a timestamp, or a class, voice, language or ruby tag. A letter
-+ * with a class has to have its end tag, or it is text, as in <c.h>.
++ * with a class is text, as in <c.h>, unless it is closed or a color.
 + */
-+static int is_webvtt_tag(const char *tag, const char *rest)
++static int is_webvtt_tag(const char *tag, int closed)
 +{
 +    static const char *const names[] = { "c", "v", "lang", "ruby", "rt" };
 +    const char *after;
@@ -78,13 +87,33 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +        return 1;
 +
 +    for (i = 0; i < FF_ARRAY_ELEMS(names); i++) {
++        const int annotated = strchr("vl", names[i][0]) != NULL; // by a speaker or a language
++
 +        if (!av_strstart(tag, names[i], &after))
 +            continue;
-+        if (!*after || (strchr(" \t", *after) && strchr("vl", *tag))) // a speaker or a language
-+            return 1;
++        if (!*after || strchr(" \t", *after))
++            return annotated == !!*after;
 +        if (*after == '.' && is_class_list(after))
-+            return names[i][1] || (*tag == 'v' && strpbrk(after, " \t")) ||
-+                   has_end_tag(names[i], 1, rest);
++            return closed || names[i][1] || is_color_list(after) ||
++                   (annotated && strpbrk(after, " \t"));
++    }
++    return 0;
++}
++
++/*
++ * Whether an end tag of that name follows, and not further than a long cue full
++ * of tags can afford to look.
++ */
++static int has_end_tag(const char *name, const char *rest)
++{
++    const size_t len = strlen(name);
++    int i;
++
++    for (i = 0; i < 1024 && rest[i]; i++) {
++        if (rest[i] == '<' && rest[i + 1] == '/' &&
++            !av_strncasecmp(rest + i + 2, name, len) &&
++            (rest[i + 2 + len] == '>' || rest[i + 2 + len] == ' '))
++            return 1;
 +    }
 +    return 0;
 +}
@@ -97,14 +126,14 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +static int is_plain_text(const char *name, const char *param, const char *rest)
 +{
 +    static const char *const html[] = {
-+        "big", "body", "caption", "center", "colgroup", "dd", "div", "dt", "em",
++        "big", "body", "caption", "center", "col", "colgroup", "dd", "div", "dt", "em",
 +        "hr", "html", "li", "nobr", "ol", "p", "rp", "small", "span", "strong",
 +        "sub", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
 +        "wbr",
 +    };
 +    int i;
 +
-+    if (strchr(name, '/') || (param && strchr(param, '=')))
++    if (strchr(name, '/') || (param && (strchr(param, '=') || !strcmp(param, "/"))))
 +        return 0;
 +
 +    for (i = 0; i < FF_ARRAY_ELEMS(html); i++) {
@@ -112,7 +141,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +            return 0;
 +    }
 +
-+    return !has_end_tag(name, strlen(name), rest);
++    return !has_end_tag(name, rest);
 +}
 +
 +/*
@@ -125,14 +154,33 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
  {
      char *param, buffer[128];
      int len, tag_close, sptr = 0, line_start = 1, an = 0, end = 0;
-@@ -204,13 +291,25 @@
+@@ -158,6 +274,16 @@
+      */
+     struct font_tag stack[16];
+ 
++    // where the last end tag is of those of one letter that can have a class
++    static const char class_tags[] = "biucv";
++    const char *last_end[sizeof(class_tags) - 1] = { 0 };
++
++    for (const char *tag = in; (tag = strstr(tag, "</")); tag += 2) {
++        const char *name = tag[2] ? strchr(class_tags, av_tolower(tag[2])) : NULL;
++        if (name && tag[3] && strchr("> .", tag[3]))
++            last_end[name - class_tags] = tag;
++    }
++
+     memset(&stack[0], 0, sizeof(stack[0]));
+ 
+     for (; !end && *in; in++) {
+@@ -204,13 +330,27 @@
  
              if (scantag(in+tag_close+1, buffer, &len) && len > 0) {
                  const int skip = len + tag_close;
 +                const int can_be_text = subrip && !tag_close;
                  const char *tagname = buffer;
++                const char *letter = buffer[0] ? strchr(class_tags, buffer[0]) : NULL;
++                const int closed = tag_close || (letter && last_end[letter - class_tags] > in);
 +
-+                if (subrip && likely_a_tag && is_webvtt_tag(buffer, in + skip)) {
++                if (subrip && likely_a_tag && is_webvtt_tag(buffer, closed)) {
 +                    in += skip;
 +                    break;
 +                }
@@ -146,12 +194,12 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
 +                // WebVTT's bold, italic and underline can have a class
 +                if (subrip && likely_a_tag && tagname[0] && tagname[1] == '.' &&
 +                    strchr("biu", tagname[0]) && is_class_list(tagname + 1) &&
-+                    has_end_tag(tagname, 1, in + skip))
++                    (closed || is_color_list(tagname + 1)))
 +                    buffer[tagname + 1 - buffer] = 0;
  
                  /* Check if this is likely a tag */
  #define LIKELY_A_TAG_CHAR(x) (((x) >= '0' && (x) <= '9') || \
-@@ -281,14 +380,17 @@
+@@ -281,14 +421,17 @@
                          }
                      }
                      in += skip;
@@ -171,7 +219,7 @@ Index: FFmpeg/libavcodec/htmlsubtitles.c
                      if (!tag_close) // warn only once
                          av_log(log_ctx, AV_LOG_WARNING, "Unrecognized tag %s\n", tagname);
                      in += skip;
-@@ -317,3 +419,13 @@
+@@ -317,3 +460,13 @@
  
      return 0;
  }
@@ -238,7 +286,7 @@ Index: FFmpeg/libavcodec/webvttenc.c
  {
 -    webvtt_print(priv, "\n");
 +    WebVTTContext *s = priv;
-+    const unsigned len = FFMIN(s->buffer.len, s->buffer.size - 1);
++    const unsigned len = av_bprint_is_complete(&s->buffer) ? s->buffer.len : 0;
 +
 +    // an empty line would end the cue
 +    if (len && s->buffer.str[len - 1] != '\n')
