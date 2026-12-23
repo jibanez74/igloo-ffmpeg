@@ -1,0 +1,446 @@
+Igloo's fix for text in angle brackets that subtitles lose on the way to WebVTT.
+FFmpeg code under the LGPL, like the files it patches.
+
+- The SubRip decoder took any <word> for a tag and dropped it: "I <3 you > all"
+  and "x <y> z" lost text. A start tag is text now when what follows its name is
+  no attribute with a value (only a name that starts with a letter has any),
+  no "/" ends it, no end tag follows within 1024 bytes, and it is neither <i>,
+  <b>, <u>, <s>, <font> or <br> nor an HTML element whose end tag files leave
+  out, as <p> or <li>. <b>, <i>, <u> and <s> with a blank before them or words
+  after them, as < b > and <b and c>, need their end tag too. That can be < /b >,
+  as text recognition writes it, which was passed on as text.
+- In SubRip and SAMI, comments, tags with a "-" or ":" in a name that starts with
+  a letter, as Word's <o:p>, and Word's <?xml ...> and <![if ...]> were passed on
+  as text, and only the browser hid them. They are dropped now, but for a start
+  tag of a SubRip file that is text by the rule above. A tab or line break ends a
+  tag's name as a space does. SAMI, which is HTML, is otherwise read as before.
+- WebVTT's own tags, which SubRip files made from WebVTT carry, are all dropped:
+  a class, voice, language, ruby or timestamp tag, and the class of a <b>, <i>
+  or <u>. Before, those with a class and timestamps were passed on as text, and
+  WebVTT read them again. So ruby text follows its base on the same line, as that
+  of a plain <ruby> did, and a page has no class or voice left to style with
+  ::cue(). <c>, and a letter with a class, as <c.h> or <b.txt>, are text unless
+  an end tag follows or the classes are WebVTT's own colors. A voice or language
+  tag is text without an end tag when it comes right after a letter or digit, as
+  in "x<v for low, x>v", or names no speaker or language, as <lang.en>.
+- The WebVTT encoder wrote "<" and ">" of the text unescaped, so a player read
+  what follows as a tag. They are written as &lt; and &gt;, whatever format the
+  text comes from. "&" is not escaped, since SubRip files write character
+  references with it.
+- The WebVTT encoder wrote empty lines, which end a cue: the lines after one were
+  lost, as after a line that held nothing but a tag. They are left out.
+
+Index: FFmpeg/libavcodec/htmlsubtitles.c
+===================================================================
+--- FFmpeg.orig/libavcodec/htmlsubtitles.c
++++ FFmpeg/libavcodec/htmlsubtitles.c
+@@ -121,12 +121,207 @@
+     return 0;
+ }
+ 
++#define BLANKS " \t\n\f\r"
++
++static int is_letter(char c)
++{
++    return av_tolower(c) >= 'a' && av_tolower(c) <= 'z';
++}
++
++/*
++ * Whether the rest of a WebVTT tag, from the end of its name on, is a list of
++ * classes, as in <b.loud.red>, and not text, as in <i.e.>.
++ */
++static int is_class_list(const char *rest)
++{
++    while (*rest == '.') {
++        const int len = strcspn(rest + 1, "." BLANKS);
++        if (!len)
++            return 0;
++        rest += 1 + len;
++    }
++    return !*rest || strchr(BLANKS, *rest);
++}
++
++/*
++ * Whether a list of classes names only the colors WebVTT itself defines, which
++ * no text in angle brackets looks like.
++ */
++static int is_color_list(const char *rest)
++{
++    static const char *const colors[] = {
++        "white", "lime", "cyan", "red", "yellow", "magenta", "blue", "black",
++    };
++    int i;
++
++    while (*rest == '.') {
++        const char *after = NULL;
++        rest++;
++        av_strstart(rest, "bg_", &rest);
++        for (i = 0; i < FF_ARRAY_ELEMS(colors); i++) {
++            if (av_strstart(rest, colors[i], &after) && (!*after || strchr("." BLANKS, *after)))
++                break;
++        }
++        if (i == FF_ARRAY_ELEMS(colors))
++            return 0;
++        rest = after;
++    }
++    return 1;
++}
++
++/*
++ * Whether a tag is one of WebVTT's, which a SubRip file made from WebVTT can
++ * still carry: a timestamp, or a class, voice, language or ruby tag. <c>, and a
++ * letter with a class, as <c.h>, are text unless closed or a color.
++ */
++static int is_webvtt_tag(const char *tag, int closed, int after_word)
++{
++    static const char *const names[] = { "c", "v", "lang", "ruby", "rt" };
++    const char *after;
++    int i, end = 0;
++
++    sscanf(tag, "%*[0-9]:%*1[0-5]%*1[0-9]:%*1[0-5]%*1[0-9].%*1[0-9]%*1[0-9]%*1[0-9]%n", &end);
++    if (!end)
++        sscanf(tag, "%*1[0-5]%*1[0-9]:%*1[0-5]%*1[0-9].%*1[0-9]%*1[0-9]%*1[0-9]%n", &end);
++    if (end && !tag[end])
++        return 1;
++
++    for (i = 0; i < FF_ARRAY_ELEMS(names); i++) {
++        const int annotated = strchr("vl", names[i][0]) != NULL; // by a speaker or a language
++        const char *annotation;
++
++        if (!av_strstart(tag, names[i], &after))
++            continue;
++        if (*after && !strchr(BLANKS, *after) && !(*after == '.' && is_class_list(after)))
++            continue;
++        annotation = after + strcspn(after, BLANKS);
++        annotation += strspn(annotation, BLANKS);
++        if (annotated)
++            return closed || (*annotation && !after_word);
++        if (*after == '.')
++            return closed || names[i][1] || is_color_list(after);
++        return !*annotation && (closed || names[i][1]);
++    }
++    return 0;
++}
++
++/*
++ * The end of a comment that starts there and ends no later than last_comment,
++ * or NULL.
++ */
++static const char *comment_end(const char *in, const char *last_comment)
++{
++    return av_strstart(in, "<!--", NULL) && in < last_comment ? strstr(in, "-->") + 2 : NULL;
++}
++
++/*
++ * Whether that is the name of a tag which text recognition writes with blanks,
++ * as in < i >a< /i >.
++ */
++static int is_style_name(const char *name)
++{
++    return strspn(name, "bisuBISU") == 1 && name[1 + strspn(name + 1, BLANKS)] == '>';
++}
++
++/*
++ * How far the "/" of an end tag of a SubRip cue is from its "<", or 0.
++ */
++static int end_tag_slash(const char *in)
++{
++    const int slash = 1 + strspn(in + 1, " ");
++
++    return in[slash] == '/' && (slash == 1 || is_style_name(in + slash + 1)) ? slash : 0;
++}
++
++/*
++ * The name of the first end tag of a SubRip cue before limit and not in a
++ * comment, or NULL.
++ */
++static const char *next_end_tag(const char *in, const char *limit, const char *last_comment)
++{
++    while (in < limit && (in = memchr(in, '<', limit - in))) {
++        const char *comment = comment_end(in, last_comment);
++        const int slash = end_tag_slash(in);
++        const char *name = in + slash + 1 + strspn(in + slash + 1, " ");
++        if (slash && (name[-1] == '/' || is_style_name(name)))
++            return name;
++        in = comment ? comment : in + 1;
++    }
++    return NULL;
++}
++
++/*
++ * Whether an end tag of that name follows, and not further than a long cue full
++ * of tags can afford to look.
++ */
++static int has_end_tag(const char *name, const char *rest, const char *last_comment)
++{
++    const size_t len = strlen(name);
++    const char *end_tag = rest, *limit = rest + av_strnlen(rest, 1024);
++    char tag[128];
++    int tag_len;
++
++    while ((end_tag = next_end_tag(end_tag, limit, last_comment))) {
++        if (!av_strncasecmp(end_tag, name, len) && strspn(end_tag + len, ">" BLANKS) &&
++            scantag(end_tag, tag, &tag_len))
++            return 1;
++    }
++    return 0;
++}
++
++/*
++ * Whether the parameters of a tag start with an attribute that has a value.
++ */
++static int has_attribute(const char *param)
++{
++    if (!is_letter(*param))
++        return 0;
++    param += strcspn(param, BLANKS "=");
++    param += strspn(param, BLANKS);
++    if (*param++ != '=' || *param == '=')
++        return 0;
++    return param[strspn(param, BLANKS)] != 0;
++}
++
++/*
++ * Whether a start tag of a SubRip file is text in angle brackets, as in
++ * "I <3 you > all": it has no attribute, no end tag follows, and it is not an
++ * HTML element that such files leave open.
++ */
++static int is_plain_text(const char *name, const char *param, const char *rest,
++                         const char *last_comment)
++{
++    static const char *const html[] = {
++        "big", "body", "caption", "center", "col", "colgroup", "dd", "div", "dt", "em",
++        "head", "hr", "html", "li", "nobr", "ol", "p", "rp", "small", "span", "strong",
++        "sub", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
++        "wbr",
++    };
++    const char *slash = strchr(name, '/');
++    int i;
++
++    if (slash && !slash[1])
++        return 0;
++    if (param) {
++        param += strspn(param, BLANKS);
++        if (!strcmp(param, "/") || (is_letter(*name) && has_attribute(param)))
++            return 0;
++    }
++
++    for (i = 0; i < FF_ARRAY_ELEMS(html); i++) {
++        if (!av_strcasecmp(name, html[i]))
++            return 0;
++    }
++
++    return !has_end_tag(name, rest, last_comment);
++}
++
+ /*
+  * The general politic of the convert is to mask unsupported tags or formatting
+  * errors (but still alert the user/subtitles writer with an error/warning)
+  * without dropping any actual text content for the final user.
+  */
+-int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in)
++static int markup_to_ass(void *log_ctx, AVBPrint *dst, const char *in, int subrip)
+ {
+     char *param, buffer[128];
+     int len, tag_close, sptr = 0, line_start = 1, an = 0, end = 0;
+@@ -158,6 +353,23 @@
+      */
+     struct font_tag stack[16];
+ 
++    // where the last end tag is of those that can have a class: one letter or <lang>
++    static const char class_tags[] = "biucvl";
++    const char *last_end[] = { in, in, in, in, in, in };
++
++    const char *const cue = in, *last_comment = in;
++    for (const char *tag = in; (tag = strstr(tag, "-->")); tag += 3)
++        last_comment = tag;
++
++    const char *limit = in + strlen(in);
++    for (const char *tag = in; subrip && (tag = next_end_tag(tag, limit, last_comment));) {
++        const char *name = *tag ? strchr(class_tags, av_tolower(*tag)) : NULL;
++        if (name && scantag(tag, buffer, &len) &&
++            (*name != 'l' || !av_strncasecmp(buffer, "lang", 4)) &&
++            is_class_list(buffer + (*name == 'l' ? 4 : 1)))
++            last_end[name - class_tags] = tag;
++    }
++
+     memset(&stack[0], 0, sizeof(stack[0]));
+ 
+     for (; !end && *in; in++) {
+@@ -180,7 +392,13 @@
+         case '{':
+             handle_open_brace(dst, &in, &an, &closing_brace_missing);
+             break;
+-        case '<':
++        case '<': {
++            const char *comment = comment_end(in, last_comment);
++            if (comment) {
++                in = comment;
++                break;
++            }
++
+             /*
+              * "<<" are likely latin guillemets in ASCII or some kind of random
+              * style effect; see sub/badsyntax.srt in the FATE samples
+@@ -188,13 +406,13 @@
+              */
+ 
+             likely_a_tag = 1;
+-            for (i = 0; in[1] == '<'; i++) {
++            for (i = 0; in[1] == '<' && !comment_end(in + 1, last_comment); i++) {
+                 av_bprint_chars(dst, '<', 1);
+                 likely_a_tag = 0;
+                 in++;
+             }
+ 
+-            tag_close = in[1] == '/';
++            tag_close = subrip ? end_tag_slash(in) : in[1] == '/';
+             if (tag_close)
+                 likely_a_tag = 1;
+ 
+@@ -204,13 +422,31 @@
+ 
+             if (scantag(in+tag_close+1, buffer, &len) && len > 0) {
+                 const int skip = len + tag_close;
++                const int can_be_text = subrip && !tag_close;
+                 const char *tagname = buffer;
++                const char *letter = buffer[0] ? strchr(class_tags, buffer[0]) : NULL;
++                const int closed = tag_close || (letter && last_end[letter - class_tags] > in);
++                const int after_word = in > cue && (is_letter(in[-1]) || av_isdigit(in[-1]));
++
++                // HTML made by Word has <?xml:namespace ...> and <![if ...]>
++                if ((subrip && likely_a_tag && is_webvtt_tag(buffer, closed, after_word)) ||
++                    av_stristart(buffer, "?xml", NULL) || av_stristart(buffer, "![if ", NULL) ||
++                    av_stristart(buffer, "![endif]", NULL)) {
++                    in += skip;
++                    break;
++                }
++
+                 while (*tagname == ' ') {
+                     likely_a_tag = 0;
+                     tagname++;
+                 }
+-                if ((param = strchr(tagname, ' ')))
++                if ((param = strpbrk(tagname, BLANKS)))
+                     *param++ = 0;
++                // WebVTT's bold, italic and underline can have a class
++                if (subrip && likely_a_tag && tagname[0] && tagname[1] == '.' &&
++                    strchr("biu", tagname[0]) && is_class_list(tagname + 1) &&
++                    (closed || is_color_list(tagname + 1)))
++                    buffer[tagname + 1 - buffer] = 0;
+ 
+                 /* Check if this is likely a tag */
+ #define LIKELY_A_TAG_CHAR(x) (((x) >= '0' && (x) <= '9') || \
+@@ -218,7 +454,8 @@
+                               ((x) >= 'A' && (x) <= 'Z') || \
+                                (x) == '_' || (x) == '/')
+                 for (i = 0; tagname[i]; i++) {
+-                    if (!LIKELY_A_TAG_CHAR(tagname[i])) {
++                    if (!LIKELY_A_TAG_CHAR(tagname[i]) &&
++                        !(is_letter(tagname[0]) && strchr("-:", tagname[i]))) {
+                         likely_a_tag = 0;
+                         break;
+                     }
+@@ -281,14 +518,17 @@
+                         }
+                     }
+                     in += skip;
+-                } else if (tagname[0] && !tagname[1] && strchr("bisu", av_tolower(tagname[0]))) {
++                } else if (tagname[0] && !tagname[1] && strchr("bisu", av_tolower(tagname[0])) &&
++                           !(can_be_text && (!likely_a_tag || (param && param[strspn(param, BLANKS)])) &&
++                             is_plain_text(tagname, param, in + skip, last_comment))) {
+                     av_bprintf(dst, "{\\%c%d}", (char)av_tolower(tagname[0]), !tag_close);
+                     in += skip;
+                 } else if (!av_strncasecmp(tagname, "br", 2) &&
+                            (!tagname[2] || (tagname[2] == '/' && !tagname[3]))) {
+                     av_bprintf(dst, "\\N");
+                     in += skip;
+-                } else if (likely_a_tag) {
++                } else if (likely_a_tag &&
++                           !(can_be_text && is_plain_text(tagname, param, in + skip, last_comment))) {
+                     if (!tag_close) // warn only once
+                         av_log(log_ctx, AV_LOG_WARNING, "Unrecognized tag %s\n", tagname);
+                     in += skip;
+@@ -299,6 +539,7 @@
+                 av_bprint_chars(dst, *in, 1);
+             }
+             break;
++        }
+         default:
+             av_bprint_chars(dst, *in, 1);
+             break;
+@@ -317,3 +558,13 @@
+ 
+     return 0;
+ }
++
++int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in)
++{
++    return markup_to_ass(log_ctx, dst, in, 0);
++}
++
++int ff_subripmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in)
++{
++    return markup_to_ass(log_ctx, dst, in, 1);
++}
+Index: FFmpeg/libavcodec/htmlsubtitles.h
+===================================================================
+--- FFmpeg.orig/libavcodec/htmlsubtitles.h
++++ FFmpeg/libavcodec/htmlsubtitles.h
+@@ -25,4 +25,10 @@
+ 
+ int ff_htmlmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in);
+ 
++/**
++ * Like ff_htmlmarkup_to_ass(), for SubRip, where angle brackets can be text and
++ * tags can be WebVTT's.
++ */
++int ff_subripmarkup_to_ass(void *log_ctx, AVBPrint *dst, const char *in);
++
+ #endif /* AVCODEC_HTMLSUBTITLES_H */
+Index: FFmpeg/libavcodec/srtdec.c
+===================================================================
+--- FFmpeg.orig/libavcodec/srtdec.c
++++ FFmpeg/libavcodec/srtdec.c
+@@ -52,7 +52,7 @@
+         }
+     }
+ 
+-    return ff_htmlmarkup_to_ass(avctx, dst, in);
++    return ff_subripmarkup_to_ass(avctx, dst, in);
+ }
+ 
+ static int srt_decode_frame(AVCodecContext *avctx, AVSubtitle *sub,
+Index: FFmpeg/libavcodec/webvttenc.c
+===================================================================
+--- FFmpeg.orig/libavcodec/webvttenc.c
++++ FFmpeg/libavcodec/webvttenc.c
+@@ -109,12 +109,26 @@
+ static void webvtt_text_cb(void *priv, const char *text, int len)
+ {
+     WebVTTContext *s = priv;
+-    av_bprint_append_data(&s->buffer, text, len);
++
++    // "&" is left alone, since SubRip files write character references with it
++    for (; len > 0; text++, len--) {
++        if (*text == '<')
++            webvtt_print(s, "&lt;");
++        else if (*text == '>')
++            webvtt_print(s, "&gt;");
++        else
++            av_bprint_chars(&s->buffer, *text, 1);
++    }
+ }
+ 
+ static void webvtt_new_line_cb(void *priv, int forced)
+ {
+-    webvtt_print(priv, "\n");
++    WebVTTContext *s = priv;
++    const unsigned len = av_bprint_is_complete(&s->buffer) ? s->buffer.len : 0;
++
++    // an empty line would end the cue
++    if (len && s->buffer.str[len - 1] != '\n')
++        webvtt_print(s, "\n");
+ }
+ 
+ static void webvtt_style_cb(void *priv, char style, int close)

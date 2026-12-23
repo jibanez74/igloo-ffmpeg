@@ -40,11 +40,12 @@ jobs:
         timeout-minutes: 45
         run: ./build.sh
 
-      - name: Check components and linkage
+      - name: Check components, linkage and subtitle text
         run: |
           out=out/linux_amd64
           python3 -I verify/check-features.py --platform linux verify/required-features.txt "$out/ffmpeg"
           verify/check-linkage.sh "$out/ffmpeg" "$out/ffprobe"
+          verify/check-subtitle-text.sh "$out/ffmpeg"
 
       - name: Smoke test
         run: |
@@ -105,11 +106,12 @@ jobs:
         timeout-minutes: 45
         run: ./build.sh
 
-      - name: Check components and linkage
+      - name: Check components, linkage and subtitle text
         run: |
           out=out/darwin_arm64
           python3 -I verify/check-features.py --platform darwin verify/required-features.txt "$out/ffmpeg"
           verify/check-linkage-macos.sh "$out/ffmpeg" "$out/ffprobe"
+          verify/check-subtitle-text.sh "$out/ffmpeg"
 
       - name: Smoke test
         run: |
