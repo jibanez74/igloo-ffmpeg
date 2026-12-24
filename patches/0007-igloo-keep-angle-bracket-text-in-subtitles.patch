@@ -35,6 +35,11 @@ FFmpeg code under the LGPL, like the files it patches.
   lost, as after a line that held nothing but a tag. They are left out.
 - The SubRip encoder wrote ASS's hard space, which the WebVTT decoder makes of
   &nbsp;, as the text "\h". It writes the character U+00A0 now.
+- The SubRip encoder wrote empty lines too: an empty line of a mov_text cue, and
+  in a WebVTT cue a line with nothing but a dropped tag, as <c></c>, or a first
+  line of only spaces.
+  Android's Media3 ends a SubRip cue at an empty line, so the lines after it were
+  lost, and a cue that began with one showed nothing. They are left out.
 - The time to split a cue's plain text grew with the square of its length, since
   sscanf() measures the rest of the text at every character: 500 KB took seconds.
   It still does so for every tag and override code.
@@ -489,7 +494,7 @@ Index: FFmpeg/libavcodec/srtenc.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/srtenc.c
 +++ FFmpeg/libavcodec/srtenc.c
-@@ -140,7 +140,16 @@
+@@ -140,12 +140,26 @@
  static void srt_text_cb(void *priv, const char *text, int len)
  {
      SRTContext *s = priv;
@@ -507,6 +512,17 @@ Index: FFmpeg/libavcodec/srtenc.c
  }
  
  static void srt_new_line_cb(void *priv, int forced)
+ {
+-    srt_print(priv, "\n");
++    SRTContext *s = priv;
++    const unsigned len = av_bprint_is_complete(&s->buffer) ? s->buffer.len : 0;
++
++    // an empty line would end the cue
++    if (len && s->buffer.str[len - 1] != '\n')
++        srt_print(s, "\n");
+ }
+ 
+ static void srt_style_cb(void *priv, char style, int close)
 Index: FFmpeg/libavcodec/webvttenc.c
 ===================================================================
 --- FFmpeg.orig/libavcodec/webvttenc.c

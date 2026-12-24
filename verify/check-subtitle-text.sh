@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fails unless WebVTT made from a subtitle keeps text in angle brackets as text
-# and markup as markup, and no line or hard space of a cue gets lost (patch 0007).
+# and markup as markup, no line or hard space of a cue gets lost, and SubRip made
+# from one has no empty line (patch 0007).
 #   check-subtitle-text.sh <ffmpeg>
 set -euo pipefail
 ffmpeg=$1
@@ -8,13 +9,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 status=0
 
-# check <format> <cue text> <WebVTT cue text>: a second cue follows, which has to
-# stay the only other one. The format "vtt-srt" goes by way of SubRip in Matroska.
-check() {
-  local got file=$work/in.${1%-srt}
+# write <format> <cue text>: sets file to a subtitle with that cue and a second one.
+write() {
+  file=$work/in.$1
   case $1 in
     srt) printf '1\n00:00:01,000 --> 00:00:02,000\n%s\n\n2\n00:00:02,000 --> 00:00:03,000\nend\n\n' "$2" > "$file" ;;
-    vtt | vtt-srt) printf 'WEBVTT\n\n00:01.000 --> 00:02.000\n%s\n\n00:02.000 --> 00:03.000\nend\n\n' "$2" > "$file" ;;
+    vtt) printf 'WEBVTT\n\n00:01.000 --> 00:02.000\n%s\n\n00:02.000 --> 00:03.000\nend\n\n' "$2" > "$file" ;;
     smi) printf '<SAMI><BODY>\n<SYNC Start=1000><P>%s\n<SYNC Start=2000><P>end\n<SYNC Start=3000><P>&nbsp;\n</BODY></SAMI>\n' "$2" > "$file" ;;
     ass)
       printf '%s\n' '[Script Info]' 'ScriptType: v4.00+' '' '[Events]' \
@@ -23,6 +23,13 @@ check() {
         'Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,end' > "$file"
       ;;
   esac
+}
+
+# check <format> <cue text> <WebVTT cue text>: the second cue has to stay the only
+# other one. The format "vtt-srt" goes by way of SubRip in Matroska.
+check() {
+  local got file
+  write "${1%-srt}" "$2"
   if [[ $1 == *-srt ]]; then
     "$ffmpeg" -nostdin -v fatal -y -i "$file" -c:s srt -f matroska "$work/in.mkv" || status=1
     file=$work/in.mkv
@@ -30,6 +37,22 @@ check() {
   got=$("$ffmpeg" -nostdin -v fatal -i "$file" -c:s webvtt -f webvtt pipe:1) || got='ffmpeg failed'
   if [[ $got != $'WEBVTT\n\n00:01.000 --> 00:02.000\n'"$3"$'\n\n00:02.000 --> 00:03.000\nend' ]]; then
     printf '%s: %s\n  want %s\n  got  %s\n' "$1" "$2" "$3" "$got"
+    status=1
+  fi
+}
+
+# check_subrip <format> <cue text> <SubRip cue text>: compares the packets themselves,
+# since FFmpeg's SubRip decoder leaves empty lines out. "mov_text" is WebVTT put in MP4.
+check_subrip() {
+  local got file
+  write "${1/mov_text/vtt}" "$2"
+  if [[ $1 == mov_text ]]; then
+    "$ffmpeg" -nostdin -v fatal -y -i "$file" -c:s mov_text -f mp4 "$work/in.mp4" || status=1
+    file=$work/in.mp4
+  fi
+  got=$("$ffmpeg" -nostdin -v fatal -i "$file" -c:s srt -f rawvideo pipe:1) || got='ffmpeg failed'
+  if [[ $got != "$3end" ]]; then
+    printf '%s to SubRip: %s\n  want %s\n  got  %s\n' "$1" "$2" "$3end" "$got"
     status=1
   fi
 }
@@ -94,6 +117,13 @@ check srt $'<00:01.200>\na\n<00:01.500>\n<span>\nb' $'a\nb'
 check srt $'\t\nFirst\n \n \t \n<i>Second</i>\n \n\tLast\t.\n \n\t\t' $'First\n<i>Second</i>\nLast\t.'
 check ass 'a\N\N{\i1}b{\i0}' $'a\n<i>b</i>'
 check ass 'a\nb' $'a\nb'
+
+# The same in SubRip, where a player such as Android's Media3 ends the cue there
+check_subrip vtt $' \nFirst\nLast' $'First\nLast'
+check_subrip vtt $'<c></c>\n<c></c>\nFirst\n<c></c>\n<c></c>\nLast' $'First\nLast'
+check_subrip vtt $'First\n \n<i>Last</i>' $'First\n \n<i>Last</i>'
+check_subrip vtt $'<c></c>\n<c></c>' ''
+check_subrip mov_text $'<c></c>\nFirst\n<c></c>\n<c></c>\n<i>Second</i>\nLast' $'First\n<i>Second</i>\nLast'
 
 # Text that spells markup, where the format can tell the two apart
 check vtt 'Name the &lt;i&gt; tag' 'Name the &lt;i&gt; tag'
