@@ -89,7 +89,7 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 | `0005-igloo-fix-tonemap-cuda-error-handling.patch` | A failed kernel launch or buffer allocation fails the graph instead of sending an empty frame to the encoder; recompiles no longer leak the Dolby Vision buffers and LUT or drop the dither texture; a Dolby Vision peak of 0 falls back to the default |
 | `0006-igloo-fix-cuda-frame-texture-double-destroy.patch` | A failed texture setup no longer destroys the textures it created twice |
 
-**Subtitle text (0007).** Igloo serves text subtitles to browsers as WebVTT. Upstream FFmpeg drops words in angle brackets on the way, such as `<y>` in `x <y> z`, and writes the ones it keeps as markup. For its TV app Igloo makes SubRip of WebVTT and `mov_text`, where upstream writes `&nbsp;` as `\h` and empty lines, at which Android's Media3 ends the cue.
+**Subtitle text (0007).** Igloo serves text subtitles to browsers as WebVTT. Upstream FFmpeg drops words in angle brackets on the way, such as `<y>` in `x <y> z`, and writes the ones it keeps as markup. For its TV app Igloo makes SubRip of WebVTT and `mov_text`, where upstream writes `&nbsp;` as `\h`, and writes empty lines, at which Android's Media3 ends the cue.
 
 | File | Contents |
 | --- | --- |

@@ -36,7 +36,8 @@ FFmpeg code under the LGPL, like the files it patches.
 - The SubRip encoder wrote ASS's hard space, which the WebVTT decoder makes of
   &nbsp;, as the text "\h". It writes the character U+00A0 now.
 - The SubRip encoder wrote empty lines too: an empty line of a mov_text cue, and
-  in a WebVTT cue a line with nothing but a tag or a first line of only spaces.
+  in a WebVTT cue a line with nothing but a dropped tag, as <c></c>, or a first
+  line of only spaces.
   Android's Media3 ends a SubRip cue at an empty line, so the lines after it were
   lost, and a cue that began with one showed nothing. They are left out.
 - The time to split a cue's plain text grew with the square of its length, since
