@@ -83,7 +83,7 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 
 | File | Contents |
 | --- | --- |
-| `0002-update-cuda-func-header.patch` | CUDA math functions the filter's kernels need in `compat/cuda/cuda_runtime.h` (imported unchanged) |
+| `0002-update-cuda-func-header.patch` | CUDA math functions the filter's kernels need in `compat/cuda/cuda_runtime.h` (imported; rebased on 8.1.4, which added one of them) |
 | `0003-dither-matrix-from-add-enhanced-cuda-pixfmt-converter-impl.patch` | `libavfilter/dither_matrix.h`, which the filter includes (imported as only that section of Jellyfin's 0003, whose rest replaces upstream's `scale_cuda`) |
 | `0004-add-cuda-tonemap-impl.patch` | The `tonemap_cuda` filter, its kernels and helpers (imported unchanged) |
 | `0005-igloo-fix-tonemap-cuda-error-handling.patch` | A failed kernel launch or buffer allocation fails the graph instead of sending an empty frame to the encoder; recompiles no longer leak the Dolby Vision buffers and LUT or drop the dither texture; a Dolby Vision peak of 0 falls back to the default |
@@ -95,19 +95,13 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 | --- | --- |
 | `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and drops WebVTT's own tags; it and the SAMI one drop comments and tags like `<o:p>`; a line of spaces no longer ends a SubRip cue; the WebVTT encoder escapes `<` and `>` in text; it and the SubRip encoder leave out the empty lines that would end a cue; the SubRip encoder writes a hard space as U+00A0; several hundred kilobytes of plain text in one cue convert in a fraction of a second |
 
-**Upstream backports (0101 and up).** Fixes from FFmpeg's `release/8.1` branch that are not in a release yet, each a `git format-patch` of the upstream commit named in its first line. They are dropped when the FFmpeg version that contains them is pinned.
+**Upstream backports (0101 and up).** Upstream fixes that are not in a release yet, each a `git format-patch` of the commit named in its first line. 0101 and 0102 are from FFmpeg's `release/8.1` branch; 0103 is only on `master`. They are dropped when the FFmpeg version that contains them is pinned.
 
 | File | Upstream commit | Fixes |
 | --- | --- | --- |
-| `0101-backport-avcodec-h264-direct-…` | `a35157abb9` | Out-of-bounds read of colocated motion vectors in broken H.264 field pictures |
-| `0102-backport-avformat-matroskadec-…` | `ae0c0d3afa` | Float-cast overflow on a huge Matroska duration |
-| `0103-backport-avformat-mov-don-t-leak-…` | `45e8e0a3ff` | MOV/MP4 demuxer leak when a realloc fails |
-| `0104-backport-avformat-mov-check-ff-mov-read-chnl-…` | `46d899d7a0` | Unchecked error from the MOV channel-layout box |
-| `0105-backport-avcodec-aac-fix-null-dereference-…` | `5c4f5744cd` | AAC decoder null dereference in channel configuration |
-| `0106-backport-avcodec-aac-aacdec-usac-…` | `c8de997cb1` | xHE-AAC (USAC) element list not checked against the channel configuration |
-| `0107-backport-avcodec-aacsbr-template-…` | `29e619e767` | AAC SBR leak on an init failure |
-| `0108-backport-libavformat-flvdec-…` | `8dca1586f4` | FLV demuxer reading uninitialized data |
-| `0109-backport-avformat-oggparsevorbis-…` | `ad3b795b72` | Chained Ogg Vorbis streams whose headers exceed 64 KiB (large cover art) |
+| `0101-backport-avcodec-hevc-mvs-…` | `e1ffaa8dc5` | Out-of-bounds read of collocated motion vectors in broken HEVC streams |
+| `0102-backport-avcodec-hevc-ps-…` | `6aa0762472` | Use after free from an invalid HEVC layer ID |
+| `0103-backport-avcodec-aacenc-is-…` | `a2364fbe4d` | Out-of-bounds read in the AAC encoder's intensity stereo search |
 
 ## Verify
 

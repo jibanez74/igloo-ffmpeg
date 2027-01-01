@@ -178,7 +178,7 @@ MUXERS=(
 # (format negotiation, -ar/-ac, accurate seek, autorotate), and the test
 # sources. buffer/buffersink are always built.
 FILTERS=(
-  scale format setparams yadif zscale tonemap aresample hwupload
+  scale format setparams yadif zscale tonemap aresample alimiter hwupload
   null anull aformat trim atrim transpose hflip vflip rotate
   testsrc2 color sine anullsrc aevalsrc tinterlace setfield crop silencedetect
 )
