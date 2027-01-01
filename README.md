@@ -95,13 +95,17 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 | --- | --- |
 | `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and drops WebVTT's own tags; it and the SAMI one drop comments and tags like `<o:p>`; a line of spaces no longer ends a SubRip cue; the WebVTT encoder escapes `<` and `>` in text; it and the SubRip encoder leave out the empty lines that would end a cue; the SubRip encoder writes a hard space as U+00A0; several hundred kilobytes of plain text in one cue convert in a fraction of a second |
 
-**Upstream backports (0101 and up).** Upstream fixes that are not in a release yet, each a `git format-patch` of the commit named in its first line. 0101 and 0102 are from FFmpeg's `release/8.1` branch; 0103 is only on `master`. They are dropped when the FFmpeg version that contains them is pinned.
+**Upstream backports (0101 and up).** Upstream fixes that are not in a release yet, each a `git format-patch` of the commit named in its first line. 0103 is only on `master`; the others are from FFmpeg's `release/8.1` branch. They are dropped when the FFmpeg version that contains them is pinned.
 
 | File | Upstream commit | Fixes |
 | --- | --- | --- |
 | `0101-backport-avcodec-hevc-mvs-…` | `e1ffaa8dc5` | Out-of-bounds read of collocated motion vectors in broken HEVC streams |
 | `0102-backport-avcodec-hevc-ps-…` | `6aa0762472` | Use after free from an invalid HEVC layer ID |
 | `0103-backport-avcodec-aacenc-is-…` | `a2364fbe4d` | Out-of-bounds read in the AAC encoder's intensity stereo search |
+| `0104-backport-avcodec-cbs-h266-…` | `d75ae74ba2` | Out-of-bounds write when a VVC parameter set is replaced after the picture header |
+| `0105-backport-avcodec-vvc-ps-…` | `3f99d1a5ea` | Out-of-bounds write and excessive allocation from an invalid VVC picture size |
+| `0106-backport-avcodec-vvc-thread-…` | `d87e6499cf` | Use after free in the VVC decoder's frame threads |
+| `0107-backport-avcodec-vvc-refs-…` | `b69166be35` | Out-of-bounds read of VVC reference pictures decoded with another parameter set |
 
 ## Verify
 
