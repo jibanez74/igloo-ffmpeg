@@ -5,6 +5,8 @@
 # temporary samples beside this script. Skips the benchmarks while NVENC is in
 # use, so it never competes with someone's playback.
 #   nvidia-parity.sh <reference ffmpeg> <candidate ffmpeg> <ffprobe> <sdr file> <hdr file>...
+# The files must run longer than 10 minutes, and the SDR one must be 8-bit and
+# taller than 720 lines, or the sdr-720 case scales nothing. Needs python3.
 set -u
 REF=$1; CAND=$2; PROBE=$3; SDR=$4; shift 4
 here=$(cd "$(dirname "$0")" && pwd)
@@ -49,10 +51,13 @@ if [[ $nvenc_failed == 1 ]]; then
   exit 3
 fi
 
+failed=0
+SAMPLE_AT=600 # seconds into the film, past black openings
+
 session() { # <bin> <file> <height> <bitrate M> <vf> <seconds> <output...>
   local bin=$1 f=$2 h=$3 rate=$4 vf=$5 secs=$6; shift 6
   nice -n 10 "$bin" -hide_banner -nostdin -y -fflags +genpts -analyzeduration 5000000 -probesize 5000000 \
-    -init_hw_device cuda=igloo_cuda -filter_hw_device igloo_cuda -hwaccel cuda -i "$f" \
+    -init_hw_device cuda=igloo_cuda -filter_hw_device igloo_cuda -hwaccel cuda ${SEEK:+-ss "$SEEK"} -i "$f" \
     -map 0:v:0 -map 0:a:0? -map_metadata -1 -map_chapters -1 \
     -c:v h264_nvenc -profile:v high -rc vbr -preset p4 -forced-idr 1 \
     -b:v "${rate}M" -maxrate "${rate}M" -bufsize "$((rate * 2))M" -vf "$vf" \
@@ -62,8 +67,29 @@ session() { # <bin> <file> <height> <bitrate M> <vf> <seconds> <output...>
     -t "$secs" "$@"
 }
 
+# plane_means <8-bit 4:2:0 file> [input option...]: the mean of each plane.
+plane_means() {
+  local f=$1 w h; shift
+  IFS=, read -r w h _ < <("$PROBE" -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$f")
+  [[ -n ${h:-} ]] || { echo "no picture"; return 1; }
+  "$CAND" -nostdin -v error "$@" -i "$f" -map 0:v:0 -f rawvideo -pix_fmt yuv420p - | python3 -I -c '
+import sys
+w, h = int(sys.argv[1]), int(sys.argv[2])
+cw, ch = (w + 1) // 2, (h + 1) // 2
+sizes, sums, frames = (w * h, cw * ch, cw * ch), [0, 0, 0], 0
+while len(frame := sys.stdin.buffer.read(sum(sizes))) == sum(sizes):
+    at, frames = 0, frames + 1
+    for i, size in enumerate(sizes):
+        sums[i] += sum(frame[at:at + size])
+        at += size
+if not frames:
+    sys.exit("no picture decoded")
+print(*(f"{n}={s / size / frames:.2f}" for n, s, size in zip(("Y", "U", "V"), sums, sizes)), f"({frames} frames)")
+' "$w" "$h"
+}
+
 run_case() { # <label> <file> <height> <bitrate> <vf>
-  local label=$1 f=$2 h=$3 rate=$4 vf=$5 b bin speed
+  local label=$1 f=$2 h=$3 rate=$4 vf=$5 b bin speed means
   session "$REF" "$f" "$h" "$rate" "$vf" 20 -f null - > /dev/null 2>&1  # warm the page cache
   for round in 1 2; do
     for b in REF CAND; do bin=${!b}
@@ -71,16 +97,24 @@ run_case() { # <label> <file> <height> <bitrate> <vf>
       echo "  $label round$round $b: $speed"
     done
   done
-  # 10 s samples for a picture check: tags and mean luma/chroma
+  # 2 s samples for a picture check: tags and mean luma/chroma. An SDR sample
+  # should be within a few tenths of the source; a whole level is a tint.
+  if [[ $label == sdr-* ]]; then
+    means=$(plane_means "$f" -ss "$SAMPLE_AT" -t 2 2>&1) || failed=1
+    echo "  $label source: $means"
+  fi
   for b in REF CAND; do bin=${!b}
-    session "$bin" "$f" "$h" "$rate" "$vf" 10 -f mp4 "$here/sample.$b.mp4" > /dev/null 2>&1
-    echo "  $label $b sample: $("$PROBE" -v error -select_streams v:0 -show_entries stream=width,height,pix_fmt,color_primaries,color_transfer,color_space -of csv=p=0 "$here/sample.$b.mp4") $("$CAND" -v error -i "$here/sample.$b.mp4" -vf signalstats,metadata=print:file=- -f null - 2>/dev/null | awk -F= '/YAVG/{y+=$2;n++} /UAVG/{u+=$2} /VAVG/{v+=$2} END{if(n) printf "YAVG=%.2f UAVG=%.2f VAVG=%.2f", y/n, u/n, v/n}')"
+    rm -f "$here/sample.$b.mp4"
+    SEEK=$SAMPLE_AT session "$bin" "$f" "$h" "$rate" "$vf" 2 -v error -f mp4 "$here/sample.$b.mp4" 2>&1 | head -3
+    means=$(plane_means "$here/sample.$b.mp4" 2>&1) || failed=1
+    echo "  $label $b sample: $("$PROBE" -v error -select_streams v:0 -show_entries stream=width,height,pix_fmt,color_primaries,color_transfer,color_space -of csv=p=0 "$here/sample.$b.mp4" 2>/dev/null) $means"
   done
   rm -f "$here"/sample.*.mp4
 }
 
 echo "== SDR (CUDA scale chain): $(basename "$SDR")"
 run_case sdr-1080 "$SDR" 1080 8 "format=nv12,$SP,hwupload,scale_cuda=w=-2:h=1080:format=yuv420p"
+run_case sdr-720 "$SDR" 720 4 "format=nv12,$SP,hwupload,scale_cuda=w=-2:h=720:format=yuv420p"
 for HDR in "$@"; do
   echo "== HDR (CUDA tone-map chain): $(basename "$HDR")"
   for h in 2160 1080; do
@@ -88,3 +122,7 @@ for HDR in "$@"; do
     run_case "hdr-$h" "$HDR" "$h" "$rate" "format=p010le,hwupload,scale_cuda=w=-2:h=$h:format=p010,tonemap_cuda=format=yuv420p:p=bt709:t=bt709:m=bt709:tonemap=hable:desat=0"
   done
 done
+if [[ $failed == 1 ]]; then
+  echo "A picture sample failed."
+  exit 1
+fi

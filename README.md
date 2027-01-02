@@ -79,15 +79,16 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 
 `patches/` is applied in file-name order with `--fuzz=0`, so a patch that no longer fits fails the build instead of being applied loosely. Every patch is FFmpeg code under the LGPL, like the files it patches. Both platforms build the same patched tree; the CUDA code is only compiled where configure enables CUDA.
 
-**`tonemap_cuda` (0002–0006).** Igloo's NVIDIA HDR chain ([`server/cmd/internal/ffmpeg/ffmpeg_hls.go`](https://github.com/jibanez74/Igloo/blob/dev/server/cmd/internal/ffmpeg/ffmpeg_hls.go)) uses a CUDA tone-mapping filter that upstream FFmpeg does not have. 0002 to 0004 were imported from [jellyfin-ffmpeg](https://github.com/jellyfin/jellyfin-ffmpeg) `v8.1.3-1` (`debian/patches/`); this repository now maintains the filter itself and ports it to new FFmpeg releases, without following jellyfin-ffmpeg. 0005 and 0006 are fixes made here.
+**`tonemap_cuda` (0002–0006, 0008).** Igloo's NVIDIA HDR chain ([`server/cmd/internal/ffmpeg/ffmpeg_hls.go`](https://github.com/jibanez74/Igloo/blob/dev/server/cmd/internal/ffmpeg/ffmpeg_hls.go)) uses a CUDA tone-mapping filter that upstream FFmpeg does not have. 0002 to 0004 were imported from [jellyfin-ffmpeg](https://github.com/jellyfin/jellyfin-ffmpeg) `v8.1.3-1` (`debian/patches/`); this repository now maintains the filter itself and ports it to new FFmpeg releases, without following jellyfin-ffmpeg. 0005, 0006 and 0008 are fixes made here.
 
 | File | Contents |
 | --- | --- |
-| `0002-update-cuda-func-header.patch` | CUDA math functions the filter's kernels need in `compat/cuda/cuda_runtime.h` (imported unchanged) |
+| `0002-update-cuda-func-header.patch` | CUDA math functions the filter's kernels need in `compat/cuda/cuda_runtime.h` (imported; rebased on 8.1.4, which added one of them) |
 | `0003-dither-matrix-from-add-enhanced-cuda-pixfmt-converter-impl.patch` | `libavfilter/dither_matrix.h`, which the filter includes (imported as only that section of Jellyfin's 0003, whose rest replaces upstream's `scale_cuda`) |
 | `0004-add-cuda-tonemap-impl.patch` | The `tonemap_cuda` filter, its kernels and helpers (imported unchanged) |
 | `0005-igloo-fix-tonemap-cuda-error-handling.patch` | A failed kernel launch or buffer allocation fails the graph instead of sending an empty frame to the encoder; recompiles no longer leak the Dolby Vision buffers and LUT or drop the dither texture; a Dolby Vision peak of 0 falls back to the default |
 | `0006-igloo-fix-cuda-frame-texture-double-destroy.patch` | A failed texture setup no longer destroys the textures it created twice |
+| `0008-igloo-exact-math-in-scale-cuda.patch` | 0004 compiles every CUDA kernel with `-ffast-math`, whose inexact division made FFmpeg 8.1.4's `scale_cuda` lose one level per pass when it downscales 8-bit video: a 720p picture was two levels too dark, with a green tint. `scale_cuda` is compiled without it again, as upstream does |
 
 **Subtitle text (0007).** Igloo serves text subtitles to browsers as WebVTT. Upstream FFmpeg drops words in angle brackets on the way, such as `<y>` in `x <y> z`, and writes the ones it keeps as markup. For its TV app Igloo makes SubRip of WebVTT and `mov_text`, where upstream writes `&nbsp;` as `\h`, and writes empty lines, at which Android's Media3 ends the cue.
 
@@ -95,19 +96,17 @@ The workflow refuses a tag whose FFmpeg version differs from `sources.lock`. A r
 | --- | --- |
 | `0007-igloo-keep-angle-bracket-text-in-subtitles.patch` | The SubRip decoder keeps text in angle brackets and drops WebVTT's own tags; it and the SAMI one drop comments and tags like `<o:p>`; a line of spaces no longer ends a SubRip cue; the WebVTT encoder escapes `<` and `>` in text; it and the SubRip encoder leave out the empty lines that would end a cue; the SubRip encoder writes a hard space as U+00A0; several hundred kilobytes of plain text in one cue convert in a fraction of a second |
 
-**Upstream backports (0101 and up).** Fixes from FFmpeg's `release/8.1` branch that are not in a release yet, each a `git format-patch` of the upstream commit named in its first line. They are dropped when the FFmpeg version that contains them is pinned.
+**Upstream backports (0101 and up).** Upstream fixes that are not in a release yet, each a `git format-patch` of the commit named in its first line. 0103 is only on `master`; the others are from FFmpeg's `release/8.1` branch. They are dropped when the FFmpeg version that contains them is pinned.
 
 | File | Upstream commit | Fixes |
 | --- | --- | --- |
-| `0101-backport-avcodec-h264-direct-…` | `a35157abb9` | Out-of-bounds read of colocated motion vectors in broken H.264 field pictures |
-| `0102-backport-avformat-matroskadec-…` | `ae0c0d3afa` | Float-cast overflow on a huge Matroska duration |
-| `0103-backport-avformat-mov-don-t-leak-…` | `45e8e0a3ff` | MOV/MP4 demuxer leak when a realloc fails |
-| `0104-backport-avformat-mov-check-ff-mov-read-chnl-…` | `46d899d7a0` | Unchecked error from the MOV channel-layout box |
-| `0105-backport-avcodec-aac-fix-null-dereference-…` | `5c4f5744cd` | AAC decoder null dereference in channel configuration |
-| `0106-backport-avcodec-aac-aacdec-usac-…` | `c8de997cb1` | xHE-AAC (USAC) element list not checked against the channel configuration |
-| `0107-backport-avcodec-aacsbr-template-…` | `29e619e767` | AAC SBR leak on an init failure |
-| `0108-backport-libavformat-flvdec-…` | `8dca1586f4` | FLV demuxer reading uninitialized data |
-| `0109-backport-avformat-oggparsevorbis-…` | `ad3b795b72` | Chained Ogg Vorbis streams whose headers exceed 64 KiB (large cover art) |
+| `0101-backport-avcodec-hevc-mvs-…` | `e1ffaa8dc5` | Out-of-bounds read of collocated motion vectors in broken HEVC streams |
+| `0102-backport-avcodec-hevc-ps-…` | `6aa0762472` | Use after free from an invalid HEVC layer ID |
+| `0103-backport-avcodec-aacenc-is-…` | `a2364fbe4d` | Out-of-bounds read in the AAC encoder's intensity stereo search |
+| `0104-backport-avcodec-cbs-h266-…` | `d75ae74ba2` | Out-of-bounds write when a VVC parameter set is replaced after the picture header |
+| `0105-backport-avcodec-vvc-ps-…` | `3f99d1a5ea` | Out-of-bounds write and excessive allocation from an invalid VVC picture size |
+| `0106-backport-avcodec-vvc-thread-…` | `d87e6499cf` | Use after free in the VVC decoder's frame threads |
+| `0107-backport-avcodec-vvc-refs-…` | `b69166be35` | Out-of-bounds read of VVC reference pictures decoded with another parameter set |
 
 ## Verify
 
@@ -122,7 +121,7 @@ python3 -I verify/ffprobe-parity.py <reference ffprobe> out/linux_amd64/ffprobe 
 - `ffprobe-parity.py` runs Igloo's exact metadata probes with both binaries and diffs only the fields Igloo reads. Without a media library at hand, `make-fixtures.sh <ffmpeg> <dir>` writes synthetic files that cover what those probes read; the macOS workflow job compares against the previous macOS payload with them.
 - `check-subtitle-text.sh <ffmpeg>` converts short SubRip, WebVTT, ASS and SAMI subtitles to WebVTT, and fails when text in angle brackets does not stay text, markup does not stay markup, a cue loses a line or a hard space, or a very long cue of plain text takes seconds (patch 0007). It also takes WebVTT to SubRip and back, and fails when SubRip made of WebVTT or `mov_text` has an empty line in a cue.
 - `check-linkage.sh` fails when a Linux binary links anything outside glibc or needs a glibc newer than 2.28. `check-linkage-macos.sh` fails when a macOS binary is not arm64-only, links anything outside the system's libraries and frameworks, needs a macOS newer than 12.0, or has an invalid signature.
-- `nvidia-parity.sh` runs on a host with an NVIDIA GPU. It runs Igloo's NVENC and CUDA capability probes, then times its SDR (`scale_cuda`) and HDR (`tonemap_cuda`) session chains with both builds and samples each one's picture. It stops if NVENC does not open, and it skips the benchmarks while NVENC is in use.
+- `nvidia-parity.sh` runs on a host with an NVIDIA GPU. It runs Igloo's NVENC and CUDA capability probes, then times its SDR (`scale_cuda`) and HDR (`tonemap_cuda`) session chains with both builds and samples each one's picture, which for SDR it compares with the source. It needs `python3` and an 8-bit SDR file taller than 720 lines. It fails if a sample cannot be made, stops if NVENC does not open, and it skips the benchmarks while NVENC is in use.
 
 **macOS on real hardware is not verified by this repository.** GitHub's macOS runners are virtual machines with a paravirtualized Apple GPU. The workflow checks the macOS build's components, linkage, software encode, HLS output and probe parity there, and reports (without failing the run) whether `h264_videotoolbox` encodes, Igloo's `scale_vt` HDR capability chain runs and `-hwaccel videotoolbox` decodes. All three worked on the runner when the macOS build was added. Playback through Igloo on an Apple Silicon Mac has not been tried.
 
@@ -137,7 +136,7 @@ To run Igloo's server test suite on a local build before it is released, point `
    ```
 
    The key is FFmpeg's release key, fingerprint `FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8`, from <https://ffmpeg.org/ffmpeg-devel.asc>.
-2. Drop the backports (0101 and up) the new release contains, and backport any later `release/<major.minor>` fixes worth having. Then make 0002 to 0007 apply to the new tree: where upstream changed the code a patch touches, rebase that patch by hand and rebuild. The `tonemap_cuda` code is this repository's own now; no other project's patch set has to be followed.
+2. Drop the backports (0101 and up) the new release contains, and backport any later `release/<major.minor>` fixes worth having. Then make 0002 to 0008 apply to the new tree: where upstream changed the code a patch touches, rebase that patch by hand and rebuild. The `tonemap_cuda` code is this repository's own now; no other project's patch set has to be followed.
 3. Bump the dependencies whose upstream projects have published a new release, in `sources.lock`, with the tag on the line.
 4. Rebuild, then run the verify scripts here and Igloo's `make check` against the new build. On a host with an NVIDIA GPU, run `nvidia-parity.sh` with the previous release as the reference.
 5. Commit, push, and push the next `media-<version>-igloo.<n>` tag. The workflow publishes the release.

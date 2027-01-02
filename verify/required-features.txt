@@ -109,6 +109,7 @@ filter yadif
 filter zscale
 filter tonemap
 filter aresample
+filter alimiter
 filter hwupload
 filter scale_cuda linux
 filter tonemap_cuda linux
