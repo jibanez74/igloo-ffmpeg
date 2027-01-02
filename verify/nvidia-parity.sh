@@ -3,7 +3,8 @@
 # session chains (capabilities.go, ffmpeg_hls.go) with two ffmpeg builds,
 # timing each chain and sampling its picture. Writes only to /dev/null and to
 # temporary samples beside this script. Skips the benchmarks while NVENC is in
-# use, so it never competes with someone's playback.
+# use, so it never competes with someone's playback. Fails when the candidate
+# does not tone-map HDR black and white to exact SDR black and white.
 #   nvidia-parity.sh <reference ffmpeg> <candidate ffmpeg> <ffprobe> <sdr file> <hdr file>...
 # The files must run longer than 10 minutes, and the SDR one must be 8-bit and
 # taller than 720 lines, or the sdr-720 case scales nothing. Needs python3.
@@ -11,6 +12,8 @@ set -u
 REF=$1; CAND=$2; PROBE=$3; SDR=$4; shift 4
 here=$(cd "$(dirname "$0")" && pwd)
 SP="setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+PQ="setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"
+TM="tonemap_cuda=format=yuv420p:p=bt709:t=bt709:m=bt709:tonemap=hable:desat=0"
 
 # Sessions on every GPU: CUDA's default device need not be the first one listed.
 counts=$(nvidia-smi --query-gpu=encoder.stats.sessionCount --format=csv,noheader 2>/dev/null) || counts=
@@ -44,7 +47,7 @@ for b in REF CAND; do bin=${!b}
   out=$(run_probe "$bin" -v error -f lavfi -i testsrc2=s=256x144:d=0.1 -frames:v 1 -c:v h264_nvenc -f null -) || nvenc_failed=1
   echo "  nvenc probe: $out"
   echo "  cuda scale probe: $(cuda_probe "$bin" "format=nv12,hwupload,scale_cuda=w=-2:h=144:format=yuv420p")"
-  echo "  cuda tonemap probe: $(cuda_probe "$bin" "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,format=p010le,hwupload,scale_cuda=w=-2:h=144:format=p010,tonemap_cuda=format=yuv420p:p=bt709:t=bt709:m=bt709:tonemap=hable:desat=0")"
+  echo "  cuda tonemap probe: $(cuda_probe "$bin" "$PQ,format=p010le,hwupload,scale_cuda=w=-2:h=144:format=p010,$TM")"
 done
 if [[ $nvenc_failed == 1 ]]; then
   echo "NVENC does not open on this host (see the probe errors); not benchmarking."
@@ -112,6 +115,33 @@ run_case() { # <label> <file> <height> <bitrate> <vf>
   rm -f "$here"/sample.*.mp4
 }
 
+# hdr_level <REF|CAND> <color> <expected planes>: a flat HDR color through the
+# tone-map chain, encoded losslessly. Comparing builds cannot show a fault both
+# have, so this compares with the known result.
+hdr_level() {
+  local b=$1 color=$2 want=$3 bin=${!1} out="$here/sample.$1.mkv" means
+  rm -f "$out"
+  timeout 20 "$bin" -nostdin -y -v error -init_hw_device cuda=igloo_cuda -filter_hw_device igloo_cuda \
+    -f lavfi -i "color=c=$color:s=3840x2160" -frames:v 5 \
+    -vf "$PQ,format=p010le,hwupload,scale_cuda=w=-2:h=1080:format=p010,$TM" \
+    -c:v h264_nvenc -preset p4 -tune lossless "$out" 2>&1 | head -3
+  means=$(plane_means "$out" 2>&1)
+  rm -f "$out"
+  if [[ $means == "$want ("* ]]; then
+    echo "  $color $b: $means"
+  else
+    echo "  $color $b: $means, WRONG: should be $want"
+    return 1
+  fi
+}
+
+echo "== HDR levels (CUDA tone-map chain)"
+for b in REF CAND; do
+  for level in "black Y=16.00 U=128.00 V=128.00" "white Y=235.00 U=128.00 V=128.00"; do
+    # An older reference may have the fault; only the candidate must be right.
+    hdr_level "$b" "${level%% *}" "${level#* }" || [[ $b == REF ]] || failed=1
+  done
+done
 echo "== SDR (CUDA scale chain): $(basename "$SDR")"
 run_case sdr-1080 "$SDR" 1080 8 "format=nv12,$SP,hwupload,scale_cuda=w=-2:h=1080:format=yuv420p"
 run_case sdr-720 "$SDR" 720 4 "format=nv12,$SP,hwupload,scale_cuda=w=-2:h=720:format=yuv420p"
@@ -119,10 +149,10 @@ for HDR in "$@"; do
   echo "== HDR (CUDA tone-map chain): $(basename "$HDR")"
   for h in 2160 1080; do
     rate=16; [[ $h == 1080 ]] && rate=8
-    run_case "hdr-$h" "$HDR" "$h" "$rate" "format=p010le,hwupload,scale_cuda=w=-2:h=$h:format=p010,tonemap_cuda=format=yuv420p:p=bt709:t=bt709:m=bt709:tonemap=hable:desat=0"
+    run_case "hdr-$h" "$HDR" "$h" "$rate" "format=p010le,hwupload,scale_cuda=w=-2:h=$h:format=p010,$TM"
   done
 done
 if [[ $failed == 1 ]]; then
-  echo "A picture sample failed."
+  echo "A picture sample failed, or an HDR level was wrong."
   exit 1
 fi
