@@ -100,7 +100,8 @@ run_case() { # <label> <file> <height> <bitrate> <vf>
   # 2 s samples for a picture check: tags and mean luma/chroma. An SDR sample
   # should be within a few tenths of the source; a whole level is a tint.
   if [[ $label == sdr-* ]]; then
-    echo "  $label source: $(plane_means "$f" -ss "$SAMPLE_AT" -t 2)"
+    means=$(plane_means "$f" -ss "$SAMPLE_AT" -t 2 2>&1) || failed=1
+    echo "  $label source: $means"
   fi
   for b in REF CAND; do bin=${!b}
     rm -f "$here/sample.$b.mp4"
