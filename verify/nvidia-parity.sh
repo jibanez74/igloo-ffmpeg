@@ -133,8 +133,8 @@ hdr_level() {
 import sys
 luma, seen = 1920 * 1080, [set(), set(), set()]
 data = sys.stdin.buffer.read()
-if not data or len(data) % (luma * 3 // 2):
-    sys.exit("no picture")
+if len(data) != 5 * luma * 3 // 2:
+    sys.exit("not five whole frames")
 for at in range(0, len(data), luma * 3 // 2):
     for plane, start, size in ((0, 0, luma), (1, luma, luma // 4), (2, luma * 5 // 4, luma // 4)):
         seen[plane].update(data[at + start:at + start + size])
