@@ -1,0 +1,22 @@
+Compile scale_cuda without -ffast-math, as upstream does.
+
+Patch 0004 adds -ffast-math to the clang flags of every CUDA kernel, which
+turns a division into NVIDIA's approximate div.approx. Since 8.1.4,
+Subsample_Generic rounds a sample to an integer, scales it with a division and
+truncates: 16 * 255 / 255 came out just below 16 and was stored as 15. Each
+pass of an 8-bit downscale lost one level in all planes, so a picture scaled
+in both directions was two levels too dark, with a green tint. tonemap_cuda
+keeps -ffast-math. FFmpeg code under the LGPL, like the file it patches.
+
+--- FFmpeg.orig/libavfilter/Makefile
++++ FFmpeg/libavfilter/Makefile
+@@ -698,6 +698,9 @@
+ 	$(RM) $(CLEANSUFFIXES:%=libavfilter/dnn/%) $(CLEANSUFFIXES:%=libavfilter/opencl/%) \
+               $(CLEANSUFFIXES:%=libavfilter/metal/%)
+ 
++# scale_cuda truncates after rounding, so it needs exact division.
++libavfilter/vf_scale_cuda.ptx: NVCCFLAGS += -fno-fast-math
++
+ OPENCL = $(subst $(SRC_PATH)/,,$(wildcard $(SRC_PATH)/libavfilter/opencl/*.cl))
+ .SECONDARY: $(OPENCL:.cl=.c)
+ libavfilter/opencl/%.c: TAG = OPENCL

@@ -62,6 +62,26 @@ session() { # <bin> <file> <height> <bitrate M> <vf> <seconds> <output...>
     -t "$secs" "$@"
 }
 
+# plane_means <8-bit 4:2:0 file>: the mean of each plane over the whole file.
+plane_means() {
+  local w h
+  IFS=, read -r w h < <("$PROBE" -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$1")
+  "$CAND" -nostdin -v error -i "$1" -map 0:v:0 -f rawvideo -pix_fmt yuv420p - | python3 -I -c '
+import sys
+w, h = int(sys.argv[1]), int(sys.argv[2])
+cw, ch = (w + 1) // 2, (h + 1) // 2
+sizes, sums, frames = (w * h, cw * ch, cw * ch), [0, 0, 0], 0
+while len(frame := sys.stdin.buffer.read(sum(sizes))) == sum(sizes):
+    at, frames = 0, frames + 1
+    for i, size in enumerate(sizes):
+        sums[i] += sum(frame[at:at + size])
+        at += size
+if not frames:
+    sys.exit("no picture decoded")
+print(*(f"{n}={s / size / frames:.2f}" for n, s, size in zip(("Y", "U", "V"), sums, sizes)), f"({frames} frames)")
+' "$w" "$h"
+}
+
 run_case() { # <label> <file> <height> <bitrate> <vf>
   local label=$1 f=$2 h=$3 rate=$4 vf=$5 b bin speed
   session "$REF" "$f" "$h" "$rate" "$vf" 20 -f null - > /dev/null 2>&1  # warm the page cache
@@ -71,16 +91,18 @@ run_case() { # <label> <file> <height> <bitrate> <vf>
       echo "  $label round$round $b: $speed"
     done
   done
-  # 10 s samples for a picture check: tags and mean luma/chroma
+  # 2 s samples for a picture check: tags and mean luma/chroma. The means of the
+  # two builds should agree to a few tenths; a whole level is a visible tint.
   for b in REF CAND; do bin=${!b}
-    session "$bin" "$f" "$h" "$rate" "$vf" 10 -f mp4 "$here/sample.$b.mp4" > /dev/null 2>&1
-    echo "  $label $b sample: $("$PROBE" -v error -select_streams v:0 -show_entries stream=width,height,pix_fmt,color_primaries,color_transfer,color_space -of csv=p=0 "$here/sample.$b.mp4") $("$CAND" -v error -i "$here/sample.$b.mp4" -vf signalstats,metadata=print:file=- -f null - 2>/dev/null | awk -F= '/YAVG/{y+=$2;n++} /UAVG/{u+=$2} /VAVG/{v+=$2} END{if(n) printf "YAVG=%.2f UAVG=%.2f VAVG=%.2f", y/n, u/n, v/n}')"
+    session "$bin" "$f" "$h" "$rate" "$vf" 2 -f mp4 "$here/sample.$b.mp4" > /dev/null 2>&1
+    echo "  $label $b sample: $("$PROBE" -v error -select_streams v:0 -show_entries stream=width,height,pix_fmt,color_primaries,color_transfer,color_space -of csv=p=0 "$here/sample.$b.mp4") $(plane_means "$here/sample.$b.mp4")"
   done
   rm -f "$here"/sample.*.mp4
 }
 
 echo "== SDR (CUDA scale chain): $(basename "$SDR")"
 run_case sdr-1080 "$SDR" 1080 8 "format=nv12,$SP,hwupload,scale_cuda=w=-2:h=1080:format=yuv420p"
+run_case sdr-720 "$SDR" 720 4 "format=nv12,$SP,hwupload,scale_cuda=w=-2:h=720:format=yuv420p"
 for HDR in "$@"; do
   echo "== HDR (CUDA tone-map chain): $(basename "$HDR")"
   for h in 2160 1080; do
