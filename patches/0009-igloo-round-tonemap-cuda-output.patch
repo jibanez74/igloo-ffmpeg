@@ -1,21 +1,26 @@
 Round tonemap_cuda's output samples instead of truncating them.
 
-Patch 0004 compiles the kernels with -ffast-math, which turns the division
-that ends rgb2yuv's quantization into a multiplication by NVIDIA's rcp.approx.
-For the 8-bit scale of 255 that reciprocal is low, so every code came back just
-below itself, and sample_to_ushort truncated it to the code below: video black
-was 15/127/127 instead of 16/128/128. Rounding removes the loss, and the
-filter keeps -ffast-math. FFmpeg code under the LGPL, like the file it patches.
+Patch 0004 compiles the kernels with -ffast-math, which turns a division into
+a multiplication by NVIDIA's rcp.approx. For the 8-bit scale of 255 that
+reciprocal is low, so a quantized sample came back just below its code, and
+sample_to_ushort truncated it to the code below: video black was 15/127/127
+instead of 16/128/128. In the dithered kernels, which Igloo uses, luma lost the
+level in get_dithered_y's division by dither_quantization; chroma, and luma in
+the other kernels, lost it in the division that ends rgb2yuv. The filter now
+rounds and keeps -ffast-math. It also clamps to the top code, because dither
+can lift full-range white to 256, which 8 bits store as 0. FFmpeg code under
+the LGPL, like the file it patches.
 
 --- FFmpeg.orig/libavfilter/cuda/pixfmt.h
 +++ FFmpeg/libavfilter/cuda/pixfmt.h
-@@ -181,7 +181,8 @@
+@@ -181,7 +181,9 @@
  
  static __inline__ __device__ unsigned short sample_to_ushort(float flt)
  {
 -    return (unsigned short)(flt * ((1 << depth_dst) - 1));
 +    // Fast math leaves quantized samples just below their code, so round.
-+    return (unsigned short)(flt * ((1 << depth_dst) - 1) + 0.5f);
++    int top = (1 << depth_dst) - 1;
++    return min((unsigned short)(flt * top + 0.5f), top);
  }
  
  static __inline__ __device__ ushort3 pixel_to_ushort3(float3 flt)

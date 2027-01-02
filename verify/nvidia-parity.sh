@@ -4,10 +4,12 @@
 # timing each chain and sampling its picture. Writes only to /dev/null and to
 # temporary samples beside this script. Skips the benchmarks while NVENC is in
 # use, so it never competes with someone's playback. Fails when the candidate
-# does not tone-map HDR black and white to exact SDR black and white.
+# does not tone-map flat HDR black and white to the exact level in every sample.
 #   nvidia-parity.sh <reference ffmpeg> <candidate ffmpeg> <ffprobe> <sdr file> <hdr file>...
 # The files must run longer than 10 minutes, and the SDR one must be 8-bit and
-# taller than 720 lines, or the sdr-720 case scales nothing. Needs python3.
+# taller than 720 lines, or the sdr-720 case scales nothing. HDR files must be
+# no wider than 16:9: at 2160 lines a wider one exceeds the 4096 pixels NVENC
+# encodes in H.264, and its samples fail. Needs python3.
 set -u
 REF=$1; CAND=$2; PROBE=$3; SDR=$4; shift 4
 here=$(cd "$(dirname "$0")" && pwd)
@@ -115,32 +117,47 @@ run_case() { # <label> <file> <height> <bitrate> <vf>
   rm -f "$here"/sample.*.mp4
 }
 
-# hdr_level <REF|CAND> <color> <expected planes>: a flat HDR color through the
-# tone-map chain, encoded losslessly. Comparing builds cannot show a fault both
-# have, so this compares with the known result.
+# hdr_level <REF|CAND> <label> <color> <tonemap_cuda options> <expected levels>:
+# a flat HDR color through the tone-map chain, encoded losslessly; every sample
+# of a plane must have the expected level. Comparing builds cannot show a fault
+# both have, and a mean hides a few wrong samples.
 hdr_level() {
-  local b=$1 color=$2 want=$3 bin=${!1} out="$here/sample.$1.mkv" means
+  local b=$1 label=$2 color=$3 options=$4 want=$5 bin=${!1} out="$here/sample.$1.mkv" levels
   rm -f "$out"
   timeout 20 "$bin" -nostdin -y -v error -init_hw_device cuda=igloo_cuda -filter_hw_device igloo_cuda \
     -f lavfi -i "color=c=$color:s=3840x2160" -frames:v 5 \
-    -vf "$PQ,format=p010le,hwupload,scale_cuda=w=-2:h=1080:format=p010,$TM" \
+    -vf "$PQ,format=p010le,hwupload,scale_cuda=w=-2:h=1080:format=p010,$TM$options" \
     -c:v h264_nvenc -preset p4 -tune lossless "$out" 2>&1 | head -3
-  means=$(plane_means "$out" 2>&1)
+  # No -pix_fmt: it would convert the full-range case to limited range.
+  levels=$("$CAND" -nostdin -v error -i "$out" -f rawvideo - | python3 -I -c '
+import sys
+luma, seen = 1920 * 1080, [set(), set(), set()]
+data = sys.stdin.buffer.read()
+if not data or len(data) % (luma * 3 // 2):
+    sys.exit("no picture")
+for at in range(0, len(data), luma * 3 // 2):
+    for plane, start, size in ((0, 0, luma), (1, luma, luma // 4), (2, luma * 5 // 4, luma // 4)):
+        seen[plane].update(data[at + start:at + start + size])
+print(*(f"{n}={min(s)}" + (f"..{max(s)}" if len(s) > 1 else "") for n, s in zip("YUV", seen)))
+' 2>&1)
   rm -f "$out"
-  if [[ $means == "$want ("* ]]; then
-    echo "  $color $b: $means"
+  if [[ $levels == "$want" ]]; then
+    echo "  $label $b: $levels"
   else
-    echo "  $color $b: $means, WRONG: should be $want"
+    echo "  $label $b: $levels, WRONG: should be $want"
     return 1
   fi
 }
 
 echo "== HDR levels (CUDA tone-map chain)"
 for b in REF CAND; do
-  for level in "black Y=16.00 U=128.00 V=128.00" "white Y=235.00 U=128.00 V=128.00"; do
-    # An older reference may have the fault; only the candidate must be right.
-    hdr_level "$b" "${level%% *}" "${level#* }" || [[ $b == REF ]] || failed=1
-  done
+  wrong=0
+  hdr_level "$b" black black "" "Y=16 U=128 V=128" || wrong=1
+  hdr_level "$b" white white "" "Y=235 U=128 V=128" || wrong=1
+  # White above the peak in full range, where dither can pass the top code.
+  hdr_level "$b" "clipped full-range white" white ":peak=100:r=pc" "Y=255 U=128 V=128" || wrong=1
+  # An older reference may have a fault; only the candidate must be right.
+  [[ $b == CAND && $wrong == 1 ]] && failed=1
 done
 echo "== SDR (CUDA scale chain): $(basename "$SDR")"
 run_case sdr-1080 "$SDR" 1080 8 "format=nv12,$SP,hwupload,scale_cuda=w=-2:h=1080:format=yuv420p"
