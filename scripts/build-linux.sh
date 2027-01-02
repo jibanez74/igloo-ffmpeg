@@ -106,6 +106,12 @@ build_ffmpeg \
   --extra-ldexeflags=-pie --extra-libs=-ldl \
   --enable-ffnvcodec --enable-cuda --enable-cuda-llvm --enable-nvdec --enable-nvenc \
   --enable-libvpl --enable-vaapi --enable-libdrm
+# Patch 0008's make rule would stop matching without an error if upstream
+# renamed the kernel, and scale_cuda would darken 8-bit video again.
+if [[ ! -s libavfilter/vf_scale_cuda.ptx ]] || grep -q 'div\.approx' libavfilter/vf_scale_cuda.ptx; then
+  echo "scale_cuda is not compiled with exact math; see patch 0008" >&2
+  exit 1
+fi
 
 toolchain_info() {
   echo "base image: $(grep -m1 '^FROM ' "$B/Dockerfile" | cut -d' ' -f2)"
